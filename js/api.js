@@ -1,0 +1,964 @@
+(function () {
+  'use strict';
+
+  const App = (window.ElMarcador = window.ElMarcador || {});
+
+  const ESPN_SITE_BASE = 'https://site.api.espn.com/apis/site/v2/sports/soccer';
+  const ESPN_STANDINGS_BASE = 'https://site.api.espn.com/apis/v2/sports/soccer';
+  const ESPN_SEARCH_BASE = 'https://site.web.api.espn.com/apis/common/v3/search';
+
+  const TTL_LIVE_MS = 60 * 1000;
+  const TTL_STATIC_DAY_MS = 6 * 60 * 60 * 1000;
+  const TTL_DIRECTORY_MS = 24 * 60 * 60 * 1000;
+  const TTL_SCHEDULE_MS = 10 * 60 * 1000;
+  const TTL_SUMMARY_MS = 45 * 1000;
+  const TTL_STANDINGS_MS = 15 * 60 * 1000;
+
+  let directoryPromise = null;
+
+  function buildAbortSignal(userSignal, timeoutMs) {
+    const hasTimeout = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function';
+    const hasAny = typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function';
+
+    if (hasTimeout && userSignal && hasAny) {
+      return AbortSignal.any([userSignal, AbortSignal.timeout(timeoutMs)]);
+    }
+    if (hasTimeout && !userSignal) {
+      return AbortSignal.timeout(timeoutMs);
+    }
+    return userSignal;
+  }
+
+  async function fetchJson(url, options = {}) {
+    const { timeoutMs = 10000, signal: userSignal } = options;
+    const signal = buildAbortSignal(userSignal, timeoutMs);
+
+    try {
+      const response = await fetch(url, { signal });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} al consultar ${url}`);
+      }
+      return await response.json();
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'TimeoutError') {
+        throw new Error(`Tiempo de espera agotado (${timeoutMs} ms)`, { cause: err });
+      }
+      throw err;
+    }
+  }
+
+  function extractLogo(team) {
+    if (!team) return '';
+    if (typeof team.logo === 'string' && team.logo) return team.logo;
+    if (Array.isArray(team.logos) && team.logos.length > 0 && team.logos[0]?.href) {
+      return team.logos[0].href;
+    }
+    if (typeof team.image === 'string' && team.image) return team.image;
+    if (team.id && /^\d+$/.test(String(team.id))) {
+      return `https://a.espncdn.com/i/teamlogos/soccer/500/${team.id}.png`;
+    }
+    return '';
+  }
+
+  function extractScore(competitor) {
+    if (!competitor) return '';
+    const raw = competitor.score;
+    if (raw === undefined || raw === null || raw === '') return '';
+    if (typeof raw === 'object') {
+      if (raw.displayValue !== undefined) return String(raw.displayValue);
+      if (raw.value !== undefined) return String(raw.value);
+      return '';
+    }
+    return String(raw);
+  }
+
+  function translateStatus(statusObj, dateIso) {
+    const type = statusObj?.type || {};
+    const state = type.state || 'pre';
+    const detail = String(type.shortDetail || type.detail || statusObj?.displayClock || '').trim();
+    const name = String(type.name || '').toUpperCase();
+    const upper = detail.toUpperCase();
+
+    if (state === 'pre') {
+      if (name.includes('POSTPONED') || upper === 'PST' || upper.includes('POSTP')) {
+        return 'Aplazado';
+      }
+      if (name.includes('CANCELED') || upper.includes('CANC')) {
+        return 'Cancelado';
+      }
+      return App.config.formatKickoffTime(dateIso);
+    }
+
+    if (state === 'in') {
+      if (upper === 'HT' || upper.includes('HALFTIME')) return 'Descanso';
+      const clock = statusObj?.displayClock || detail;
+      return clock || 'En vivo';
+    }
+
+    if (upper.includes('PEN') || name.includes('PENALT')) return 'Final (Pen.)';
+    if (upper === 'AET' || upper.includes('EXTRA')) return 'Final (Prór.)';
+    if (name.includes('POSTPONED') || upper === 'PST') return 'Aplazado';
+    if (name.includes('SUSPENDED') || upper.includes('SUSP')) return 'Suspendido';
+    if (name.includes('CANCELED') || upper.includes('CANC')) return 'Cancelado';
+    return 'Final';
+  }
+
+  function normalizeEvent(event, fallbackLeague) {
+    const comp = event?.competitions?.[0];
+    if (!comp || !Array.isArray(comp.competitors) || comp.competitors.length < 2) {
+      return null;
+    }
+
+    const homeComp =
+      comp.competitors.find((c) => c.homeAway === 'home' || c.type === 'home') || comp.competitors[0];
+    const awayComp =
+      comp.competitors.find((c) => c.homeAway === 'away' || c.type === 'away') || comp.competitors[1];
+
+    const leagueSlug = fallbackLeague?.slug || event?.league?.slug || 'all';
+    const curated = App.config.LEAGUE_MAP.get(leagueSlug);
+    const leagueName = curated?.name || fallbackLeague?.name || event?.league?.name || 'Fútbol Internacional';
+    const leagueShortName = curated?.shortName || fallbackLeague?.shortName || leagueName;
+    const leagueRegion = curated?.region || fallbackLeague?.region || 'Internacional';
+    const leaguePriority = curated?.priority ?? fallbackLeague?.priority ?? 50;
+
+    const statusObj = comp.status || event.status || {};
+    const state = statusObj?.type?.state || 'pre';
+    const completed = Boolean(statusObj?.type?.completed || state === 'post');
+    const dateIso = comp.date || event.date || '';
+    const venueObj = comp.venue || (Array.isArray(comp.venues) ? comp.venues[0] : null);
+
+    const buildSide = (side) => ({
+      id: String(side?.team?.id || side?.id || ''),
+      name: side?.team?.displayName || side?.team?.name || side?.team?.shortDisplayName || 'Por definir',
+      shortName: side?.team?.shortDisplayName || side?.team?.name || side?.team?.displayName || 'Por definir',
+      abbr: side?.team?.abbreviation || '',
+      logo: extractLogo(side?.team),
+      score: state === 'pre' ? '' : extractScore(side),
+      winner: Boolean(side?.winner ?? side?.score?.winner),
+      shootoutScore: side?.shootoutScore !== undefined ? String(side.shootoutScore) : null,
+    });
+
+    return {
+      id: String(event.id),
+      dateIso,
+      dateKeyLocal: App.config.isoToLocalDateKey(dateIso),
+      leagueSlug,
+      leagueName,
+      leagueShortName,
+      leagueRegion,
+      leaguePriority,
+      state,
+      completed,
+      statusText: translateStatus(statusObj, dateIso),
+      displayClock: statusObj?.displayClock || '',
+      venue: venueObj?.fullName || '',
+      city: venueObj?.address?.city || '',
+      home: buildSide(homeComp),
+      away: buildSide(awayComp),
+      details: Array.isArray(comp.details) ? comp.details : [],
+    };
+  }
+
+  function dedupeAndSortMatches(matches, descending = false) {
+    const byId = new Map();
+    for (const m of matches) {
+      if (!m) continue;
+      if (!byId.has(m.id)) {
+        byId.set(m.id, m);
+      }
+    }
+    const list = Array.from(byId.values());
+    const stateOrder = { in: 0, pre: 1, post: 2 };
+
+    return list.toSorted((a, b) => {
+      if (descending) {
+        return new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime();
+      }
+      if (a.leaguePriority !== b.leaguePriority) {
+        return a.leaguePriority - b.leaguePriority;
+      }
+      const orderDiff = (stateOrder[a.state] ?? 3) - (stateOrder[b.state] ?? 3);
+      if (orderDiff !== 0) return orderDiff;
+      return new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime();
+    });
+  }
+
+  async function fetchSingleLeagueScoreboard(leagueSlug, datesParam, signal) {
+    const url = new URL(`${ESPN_SITE_BASE}/${leagueSlug}/scoreboard`);
+    if (datesParam) url.searchParams.set('dates', datesParam);
+    url.searchParams.set('limit', '150');
+
+    const data = await fetchJson(url.toString(), { timeoutMs: 9000, signal });
+    const leagueInfo = data?.leagues?.[0];
+    const fallbackMeta = App.config.LEAGUE_MAP.get(leagueSlug) || {
+      slug: leagueSlug,
+      name: leagueInfo?.name || 'Competición',
+      shortName: leagueInfo?.abbreviation || leagueInfo?.name || 'Liga',
+      region: 'Global',
+      priority: 40,
+    };
+
+    const events = Array.isArray(data?.events) ? data.events : [];
+    return events
+      .map((ev) => {
+        // Para 'all', ESPN incluye el nombre de la competición en ev.season.slug
+        let eventLeague = fallbackMeta;
+        if (leagueSlug === 'all') {
+          const evLeagueSlug = ev?.league?.slug || ev?.competitions?.[0]?.league?.slug;
+          const matched = evLeagueSlug ? App.config.LEAGUE_MAP.get(evLeagueSlug) : null;
+          if (matched) {
+            eventLeague = matched;
+          } else {
+            const fromSeason = App.config.resolveLeagueFromSeasonSlug(ev?.season?.slug);
+            if (fromSeason) {
+              eventLeague = fromSeason;
+            } else {
+              eventLeague = {
+                slug: evLeagueSlug || 'all',
+                name: ev?.league?.name || 'Fútbol Internacional',
+                shortName: ev?.league?.abbreviation || 'Internacional',
+                region: 'Global',
+                priority: 48,
+              };
+            }
+          }
+        }
+        return normalizeEvent(ev, eventLeague);
+      })
+      .filter(Boolean);
+  }
+
+  function getActiveFeaturedSlugs() {
+    const ordered = App.storage.getOrderedEnabledLeagues();
+    return ordered.length > 0 ? ordered.map((l) => l.slug) : App.config.LEAGUES.map((l) => l.slug);
+  }
+
+  function applyUserLeaguePriority(matches) {
+    const order = App.storage.getPreferences().leagueOrder;
+    const rankMap = new Map(order.map((slug, idx) => [slug, idx + 1]));
+    return matches.map((m) => ({
+      ...m,
+      leaguePriority: rankMap.get(m.leagueSlug) ?? m.leaguePriority ?? 50,
+    }));
+  }
+
+  async function fetchMatchesForDate(dateKey, options = {}) {
+    const { leagueSlug = 'featured', forceRefresh = false, signal } = options;
+    const activeSlugs = getActiveFeaturedSlugs();
+    const slugSig = leagueSlug === 'featured' ? activeSlugs.join(',') : leagueSlug;
+    const cacheKey = `scoreboard:${slugSig}:${dateKey}`;
+    const isToday = dateKey === App.config.getTodayKey();
+    const ttl = isToday ? TTL_LIVE_MS : TTL_STATIC_DAY_MS;
+
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return { matches: applyUserLeaguePriority(cached), fromCache: true };
+    }
+
+    const datesParam = App.config.dateKeyToEspn(dateKey);
+
+    if (leagueSlug === 'global') {
+      const matches = await fetchSingleLeagueScoreboard('all', datesParam, signal);
+      const sorted = dedupeAndSortMatches(applyUserLeaguePriority(matches));
+      App.storage.cacheSet(cacheKey, sorted, ttl);
+      return { matches: sorted, fromCache: false };
+    }
+
+    if (leagueSlug !== 'featured') {
+      const matches = await fetchSingleLeagueScoreboard(leagueSlug, datesParam, signal);
+      const sorted = dedupeAndSortMatches(applyUserLeaguePriority(matches));
+      App.storage.cacheSet(cacheKey, sorted, ttl);
+      return { matches: sorted, fromCache: false };
+    }
+
+    // Solo las ligas activas del usuario en paralelo
+    const settled = await Promise.allSettled(
+      activeSlugs.map((slug) => fetchSingleLeagueScoreboard(slug, datesParam, signal)),
+    );
+
+    const fulfilled = settled.filter((r) => r.status === 'fulfilled');
+    if (fulfilled.length === 0) {
+      const firstErr = settled.find((r) => r.status === 'rejected')?.reason;
+      throw firstErr || new Error('No se pudieron cargar los partidos.');
+    }
+
+    const allMatches = applyUserLeaguePriority(fulfilled.flatMap((r) => r.value));
+    const sorted = dedupeAndSortMatches(allMatches);
+    App.storage.cacheSet(cacheKey, sorted, ttl);
+    return { matches: sorted, fromCache: false, partialFailure: fulfilled.length < activeSlugs.length };
+  }
+
+  async function fetchRecentResults(daysBack = 7, options = {}) {
+    const { leagueSlug = 'featured', forceRefresh = false, signal } = options;
+    const todayKey = App.config.getTodayKey();
+    const activeSlugs = getActiveFeaturedSlugs();
+    const slugSig = leagueSlug === 'featured' ? activeSlugs.join(',') : leagueSlug;
+    const cacheKey = `recent:${slugSig}:${todayKey}:${daysBack}`;
+
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return { matches: applyUserLeaguePriority(cached), fromCache: true };
+    }
+
+    // ESPN soccer rechaza rangos con guion (HTTP 400); consultamos día por día en paralelo
+    const dateKeys = [];
+    for (let offset = 0; offset <= daysBack; offset += 1) {
+      dateKeys.push(App.config.addDays(todayKey, -offset));
+    }
+
+    let tasks;
+    if (leagueSlug === 'global' || leagueSlug === 'featured') {
+      tasks = dateKeys.map((dk) =>
+        fetchSingleLeagueScoreboard('all', App.config.dateKeyToEspn(dk), signal),
+      );
+      if (leagueSlug === 'featured') {
+        const recentFeaturedDays = [App.config.addDays(todayKey, -1), App.config.addDays(todayKey, -2)];
+        const latamSlugs = ['arg.1', 'bra.1', 'mex.1', 'chi.1', 'col.1', 'conmebol.libertadores', 'conmebol.sudamericana'].filter((s) =>
+          activeSlugs.includes(s),
+        );
+        for (const dk of recentFeaturedDays) {
+          for (const slug of latamSlugs) {
+            tasks.push(fetchSingleLeagueScoreboard(slug, App.config.dateKeyToEspn(dk), signal));
+          }
+        }
+      }
+    } else {
+      tasks = dateKeys.map((dk) =>
+        fetchSingleLeagueScoreboard(leagueSlug, App.config.dateKeyToEspn(dk), signal),
+      );
+    }
+
+    const settled = await Promise.allSettled(tasks);
+    const fulfilled = settled.filter((r) => r.status === 'fulfilled');
+    if (fulfilled.length === 0) {
+      throw new Error('No se pudieron cargar los resultados recientes.');
+    }
+
+    const featuredSet = new Set(activeSlugs);
+    const completedOnly = applyUserLeaguePriority(
+      fulfilled
+        .flatMap((r) => r.value)
+        .filter((m) => {
+          if (!(m.state === 'post' || m.completed)) return false;
+          if (leagueSlug === 'featured') {
+            return featuredSet.has(m.leagueSlug);
+          }
+          return true;
+        }),
+    );
+
+    const sorted = dedupeAndSortMatches(completedOnly, true);
+    App.storage.cacheSet(cacheKey, sorted, 5 * 60 * 1000);
+    return { matches: sorted, fromCache: false };
+  }
+
+  async function fetchMatchSummary(leagueSlug, matchId, options = {}) {
+    const { signal } = options;
+    const slug = leagueSlug && leagueSlug !== 'featured' && leagueSlug !== 'global' ? leagueSlug : 'all';
+    const cacheKey = `summary:${slug}:${matchId}`;
+    const cached = App.storage.cacheGet(cacheKey);
+    if (cached) return cached;
+
+    const url = new URL(`${ESPN_SITE_BASE}/${slug}/summary`);
+    url.searchParams.set('event', String(matchId));
+
+    let data;
+    try {
+      data = await fetchJson(url.toString(), { timeoutMs: 9000, signal });
+    } catch (err) {
+      if (slug !== 'all') {
+        const fallbackUrl = new URL(`${ESPN_SITE_BASE}/all/summary`);
+        fallbackUrl.searchParams.set('event', String(matchId));
+        data = await fetchJson(fallbackUrl.toString(), { timeoutMs: 9000, signal });
+      } else {
+        throw err;
+      }
+    }
+
+    const headerComp = data?.header?.competitions?.[0];
+    const competitors = headerComp?.competitors || [];
+    const homeComp = competitors.find((c) => c.homeAway === 'home') || competitors[0];
+    const awayComp = competitors.find((c) => c.homeAway === 'away') || competitors[1];
+
+    const homeId = String(homeComp?.team?.id || homeComp?.id || '');
+    const awayId = String(awayComp?.team?.id || awayComp?.id || '');
+
+    // Cronología de eventos (goles y tarjetas): priorizar keyEvents y respaldar con header.details
+    const rawKeyEvents = Array.isArray(data?.keyEvents) ? data.keyEvents : [];
+    const rawHeaderDetails = Array.isArray(headerComp?.details) ? headerComp.details : [];
+    const rawEvents = rawKeyEvents.length > 0 ? rawKeyEvents : rawHeaderDetails;
+
+    const mapEvent = (ev) => {
+      const typeText = String(ev?.type?.text || ev?.type?.type || ev?.type?.name || '').toLowerCase();
+      const isGoal = Boolean(ev?.scoringPlay) || typeText.includes('goal');
+      const isYellow = Boolean(ev?.yellowCard) || typeText.includes('yellow');
+      const isRed = Boolean(ev?.redCard) || typeText.includes('red');
+      if (!isGoal && !isYellow && !isRed) return null;
+
+      const player =
+        ev?.participants?.[0]?.athlete?.displayName ||
+        ev?.athletesInvolved?.[0]?.displayName ||
+        ev?.shortText ||
+        ev?.text ||
+        '';
+
+      const minute = ev?.clock?.displayValue || '';
+      const teamId = String(ev?.team?.id || '');
+      const teamSide = teamId === homeId ? 'home' : teamId === awayId ? 'away' : '';
+      const teamAbbr =
+        teamSide === 'home'
+          ? homeComp?.team?.abbreviation || homeComp?.team?.shortDisplayName || ''
+          : teamSide === 'away'
+            ? awayComp?.team?.abbreviation || awayComp?.team?.shortDisplayName || ''
+            : ev?.team?.abbreviation || '';
+
+      let kind = 'goal';
+      let label = 'Gol';
+      if (ev?.ownGoal || typeText.includes('own goal')) {
+        label = 'Autogol';
+      } else if (ev?.penaltyKick || typeText.includes('penalty')) {
+        label = 'Gol (pen.)';
+      }
+      if (isYellow) {
+        kind = 'yellow';
+        label = 'Tarjeta amarilla';
+      }
+      if (isRed) {
+        kind = 'red';
+        label = 'Tarjeta roja';
+      }
+
+      return { minute, kind, label, player, teamSide, teamAbbr };
+    };
+
+    let events = rawEvents.map(mapEvent).filter(Boolean);
+    if (events.length === 0 && rawHeaderDetails.length > 0) {
+      events = rawHeaderDetails.map(mapEvent).filter(Boolean);
+    }
+
+    // Estadísticas comparativas
+    const boxTeams = Array.isArray(data?.boxscore?.teams) ? data.boxscore.teams : [];
+    const homeBox = boxTeams.find((t) => String(t?.team?.id) === homeId) || boxTeams[0];
+    const awayBox = boxTeams.find((t) => String(t?.team?.id) === awayId) || boxTeams[1];
+
+    const preferredStats = [
+      'possessionPct',
+      'totalShots',
+      'shotsOnTarget',
+      'wonCorners',
+      'foulsCommitted',
+      'yellowCards',
+      'redCards',
+      'saves',
+      'offsides',
+    ];
+
+    const stats = [];
+    if (homeBox?.statistics && awayBox?.statistics) {
+      const homeStatMap = new Map(homeBox.statistics.map((s) => [s.name, s]));
+      const awayStatMap = new Map(awayBox.statistics.map((s) => [s.name, s]));
+
+      for (const statKey of preferredStats) {
+        const hs = homeStatMap.get(statKey);
+        const as = awayStatMap.get(statKey);
+        if (!hs || !as) continue;
+        const hVal = String(hs.displayValue ?? '0');
+        const aVal = String(as.displayValue ?? '0');
+        const hNum = parseFloat(hVal) || 0;
+        const aNum = parseFloat(aVal) || 0;
+        const total = hNum + aNum;
+        stats.push({
+          key: statKey,
+          label: App.config.STAT_LABELS_ES[statKey] || hs.label || statKey,
+          homeDisplay: statKey === 'possessionPct' && !hVal.includes('%') ? `${hVal}%` : hVal,
+          awayDisplay: statKey === 'possessionPct' && !aVal.includes('%') ? `${aVal}%` : aVal,
+          homePct: total > 0 ? Math.round((hNum / total) * 100) : 50,
+          awayPct: total > 0 ? Math.round((aNum / total) * 100) : 50,
+        });
+      }
+    }
+
+    // Alineaciones (rosters: titulares + suplentes con formación, goles, tarjetas y cambios)
+    const rawRosters = Array.isArray(data?.rosters) ? data.rosters : [];
+    const lineups = rawRosters
+      .map((rosterBlock) => {
+        const players = Array.isArray(rosterBlock?.roster) ? rosterBlock.roster : [];
+        const normalizePlayer = (p) => {
+          const plays = Array.isArray(p.plays) ? p.plays : [];
+          const goalMins = plays
+            .filter((pl) => pl.scoringPlay && !pl.ownGoal)
+            .map((pl) => pl.clock?.displayValue)
+            .filter(Boolean);
+          const subPlay = plays.find((pl) => pl.substitution);
+          const hasYellow = plays.some((pl) => pl.yellowCard);
+          const hasRed = plays.some((pl) => pl.redCard);
+
+          return {
+            id: String(p.athlete?.id || ''),
+            jersey: p.jersey || '—',
+            name: p.athlete?.displayName || p.athlete?.shortName || 'Jugador',
+            shortName: p.athlete?.shortName || p.athlete?.displayName || 'Jugador',
+            position: App.config.translatePosition(p.position?.abbreviation),
+            starter: Boolean(p.starter),
+            formationPlace: Number(p.formationPlace) || 99,
+            subbedIn: Boolean(p.subbedIn),
+            subbedOut: Boolean(p.subbedOut),
+            subMinute: subPlay?.clock?.displayValue || '',
+            yellowCard: hasYellow,
+            redCard: hasRed,
+            goalMins,
+          };
+        };
+
+        const mapped = players.map(normalizePlayer);
+        const starters = mapped
+          .filter((p) => p.starter)
+          .toSorted((a, b) => a.formationPlace - b.formationPlace);
+        const subs = mapped.filter((p) => !p.starter);
+
+        return {
+          side: rosterBlock.homeAway === 'away' ? 'away' : 'home',
+          teamId: String(rosterBlock.team?.id || ''),
+          teamName: rosterBlock.team?.displayName || rosterBlock.team?.name || 'Equipo',
+          teamLogo: extractLogo(rosterBlock.team),
+          formation: rosterBlock.formation || '',
+          starters,
+          subs,
+        };
+      })
+      .toSorted((a, b) => (a.side === 'home' ? -1 : 1) - (b.side === 'home' ? -1 : 1));
+
+    // Últimos 5 partidos previos de ambos equipos (lastFiveGames)
+    const rawLastFive = Array.isArray(data?.lastFiveGames) ? data.lastFiveGames : [];
+    const resultMap = { W: 'V', D: 'E', L: 'D' };
+    const lastFive = rawLastFive.map((block) => {
+      const teamId = String(block.team?.id || '');
+      const side = teamId === awayId ? 'away' : 'home';
+      const recent = (Array.isArray(block.events) ? block.events : []).slice(0, 5).map((ev) => ({
+        id: String(ev.id || ''),
+        result: resultMap[String(ev.gameResult || '').toUpperCase()] || 'E',
+        score: ev.score || `${ev.homeTeamScore ?? 0}-${ev.awayTeamScore ?? 0}`,
+        atVs: ev.atVs === '@' ? 'en' : 'vs',
+        dateKeyLocal: App.config.isoToLocalDateKey(ev.gameDate),
+        leagueLabel: ev.leagueAbbreviation || ev.leagueName || '',
+        opponentName: ev.opponent?.displayName || ev.opponent?.abbreviation || 'Rival',
+        opponentLogo: ev.opponentLogo || extractLogo(ev.opponent),
+      }));
+
+      return {
+        side,
+        teamId,
+        teamName: block.team?.displayName || block.team?.name || 'Equipo',
+        teamLogo: extractLogo(block.team),
+        events: recent,
+      };
+    });
+
+    const venue = data?.gameInfo?.venue;
+    const summary = {
+      venueName: venue?.fullName || '',
+      venueCity: venue?.address?.city || '',
+      attendance: data?.gameInfo?.attendance || headerComp?.attendance || 0,
+      events,
+      stats,
+      lineups,
+      lastFive,
+    };
+
+    App.storage.cacheSet(cacheKey, summary, TTL_SUMMARY_MS);
+    return summary;
+  }
+
+  async function fetchLeagueStandings(leagueSlug, options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const cacheKey = `standings:${leagueSlug}`;
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return cached;
+    }
+
+    const url = `${ESPN_STANDINGS_BASE}/${leagueSlug}/standings`;
+    const data = await fetchJson(url, { timeoutMs: 9500, signal });
+    const leagueMeta = App.config.LEAGUE_MAP.get(leagueSlug);
+
+    const rawGroups =
+      Array.isArray(data?.children) && data.children.length > 0
+        ? data.children
+        : data?.standings?.entries
+          ? [{ name: data.name || leagueMeta?.name || 'Clasificación', standings: data.standings }]
+          : [];
+
+    const groups = rawGroups
+      .map((grp) => {
+        const entries = Array.isArray(grp?.standings?.entries) ? grp.standings.entries : [];
+        if (entries.length === 0) return null;
+
+        const zonesByDesc = new Map();
+        const rows = entries
+          .map((entry, idx) => {
+            const statMap = new Map((entry.stats || []).map((s) => [s.name, s]));
+            const getNum = (name, fallback = 0) => {
+              const s = statMap.get(name);
+              if (!s) return fallback;
+              const n = Number(s.value);
+              return Number.isNaN(n) ? fallback : n;
+            };
+            const getDisp = (name, fallback = '0') => {
+              const s = statMap.get(name);
+              return s?.displayValue !== undefined && s.displayValue !== '' ? String(s.displayValue) : fallback;
+            };
+
+            const noteColor = entry.note?.color || '';
+            const noteDesc = App.config.translateZoneNote(entry.note?.description || '');
+            if (noteColor && noteDesc && !zonesByDesc.has(noteDesc)) {
+              zonesByDesc.set(noteDesc, { color: noteColor, description: noteDesc });
+            }
+
+            return {
+              rank: getNum('rank', idx + 1),
+              team: {
+                id: String(entry.team?.id || ''),
+                name: entry.team?.displayName || entry.team?.name || 'Equipo',
+                shortName: entry.team?.shortDisplayName || entry.team?.displayName || 'Equipo',
+                abbreviation: entry.team?.abbreviation || '',
+                logo: extractLogo(entry.team),
+                leagueSlug,
+                leagueName: leagueMeta?.name || data?.name || 'Fútbol',
+              },
+              played: getDisp('gamesPlayed'),
+              wins: getDisp('wins'),
+              draws: getDisp('ties'),
+              losses: getDisp('losses'),
+              gf: getDisp('pointsFor'),
+              ga: getDisp('pointsAgainst'),
+              gd: getDisp('pointDifferential'),
+              points: getDisp('points'),
+              zoneColor: noteColor,
+              zoneLabel: noteDesc,
+            };
+          })
+          .toSorted((a, b) => a.rank - b.rank);
+
+        const groupTitle = String(grp.name || '')
+          .replace(/^Group\s+/i, 'Grupo ')
+          .replace(/^League Phase$/i, 'Fase de Liga')
+          .replace(/^Eastern Conference$/i, 'Conferencia Este')
+          .replace(/^Western Conference$/i, 'Conferencia Oeste');
+
+        return {
+          name: groupTitle || leagueMeta?.name || 'Clasificación',
+          rows,
+          zones: Array.from(zonesByDesc.values()),
+        };
+      })
+      .filter(Boolean);
+
+    const standingsData = {
+      leagueSlug,
+      leagueName: leagueMeta?.name || data?.name || leagueSlug,
+      seasonName: data?.season?.displayName || '',
+      groups,
+    };
+
+    App.storage.cacheSet(cacheKey, standingsData, TTL_STANDINGS_MS);
+    return standingsData;
+  }
+
+  async function fetchLeagueTeams(leagueSlug, options = {}) {
+    const { signal } = options;
+    const cacheKey = `teams:${leagueSlug}`;
+    const cached = App.storage.cacheGet(cacheKey);
+    if (cached) return cached;
+
+    const url = new URL(`${ESPN_SITE_BASE}/${leagueSlug}/teams`);
+    url.searchParams.set('limit', '100');
+    const data = await fetchJson(url.toString(), { timeoutMs: 9000, signal });
+
+    const leagueMeta = App.config.LEAGUE_MAP.get(leagueSlug);
+    const leagueName = leagueMeta?.name || data?.sports?.[0]?.leagues?.[0]?.name || leagueSlug;
+    const rawTeams = data?.sports?.[0]?.leagues?.[0]?.teams || [];
+
+    const teams = rawTeams
+      .map((entry) => {
+        const t = entry?.team || entry;
+        if (!t?.id) return null;
+        return {
+          id: String(t.id),
+          name: t.displayName || t.name || t.shortDisplayName,
+          shortName: t.shortDisplayName || t.name || t.displayName,
+          abbreviation: t.abbreviation || '',
+          logo: extractLogo(t),
+          leagueSlug,
+          leagueName,
+        };
+      })
+      .filter(Boolean)
+      .toSorted((a, b) => a.name.localeCompare(b.name, 'es'));
+
+    App.storage.cacheSet(cacheKey, teams, TTL_DIRECTORY_MS);
+    return teams;
+  }
+
+  async function loadTeamDirectory() {
+    const cacheKey = 'teams:directory:featured';
+    const cached = App.storage.cacheGet(cacheKey);
+    if (cached) return cached;
+
+    if (!directoryPromise) {
+      directoryPromise = (async () => {
+        const settled = await Promise.allSettled(
+          App.config.DIRECTORY_LEAGUES.map((slug) => fetchLeagueTeams(slug)),
+        );
+        const byId = new Map();
+        for (const res of settled) {
+          if (res.status !== 'fulfilled') continue;
+          for (const team of res.value) {
+            if (!byId.has(team.id)) {
+              byId.set(team.id, team);
+            }
+          }
+        }
+        const all = Array.from(byId.values());
+        if (all.length > 0) {
+          App.storage.cacheSet(cacheKey, all, TTL_DIRECTORY_MS);
+        }
+        directoryPromise = null;
+        return all;
+      })();
+    }
+    return directoryPromise;
+  }
+
+  async function searchTeamsGlobal(query, options = {}) {
+    const { signal } = options;
+    const clean = query.trim();
+    const normQuery = App.config.normalizeText(clean);
+    if (!normQuery) return [];
+
+    // 1. Búsqueda instantánea en el directorio ya cargado + búsqueda remota ESPN en paralelo
+    const directory = App.storage.cacheGet('teams:directory:featured') || [];
+    const localMatches = directory.filter((team) => {
+      const hay = App.config.normalizeText(`${team.name} ${team.shortName} ${team.abbreviation} ${team.leagueName}`);
+      return hay.includes(normQuery);
+    });
+
+    const remoteUrl = new URL(ESPN_SEARCH_BASE);
+    remoteUrl.searchParams.set('query', clean);
+    remoteUrl.searchParams.set('limit', '25');
+    remoteUrl.searchParams.set('type', 'team');
+
+    let remoteMatches = [];
+    try {
+      const data = await fetchJson(remoteUrl.toString(), { timeoutMs: 7000, signal });
+      const items = Array.isArray(data?.items)
+        ? data.items
+        : Array.isArray(data?.results)
+          ? data.results.flatMap((group) => group?.contents || [])
+          : [];
+
+      remoteMatches = items
+        .filter((item) => {
+          const sport = String(item?.sport || '').toLowerCase();
+          const uid = String(item?.uid || '');
+          return sport === 'soccer' || uid.startsWith('s:600~');
+        })
+        .map((item) => {
+          const leagueObj = Array.isArray(item.leagues) ? item.leagues[0] : null;
+          const rawSlug =
+            item.defaultLeagueSlug ||
+            (typeof item.league === 'string' ? item.league : '') ||
+            leagueObj?.slug ||
+            leagueObj?.abbreviation?.toLowerCase() ||
+            'all';
+          const curated = App.config.LEAGUE_MAP.get(rawSlug);
+          const dirMatch = directory.find((d) => String(d.id) === String(item.id));
+          return {
+            id: String(item.id),
+            name: item.displayName || item.name || 'Equipo',
+            shortName: item.shortName || item.displayName || item.name || 'Equipo',
+            abbreviation: item.abbreviation || '',
+            logo: extractLogo(item),
+            leagueSlug: dirMatch?.leagueSlug || rawSlug,
+            leagueName:
+              dirMatch?.leagueName ||
+              curated?.name ||
+              leagueObj?.name ||
+              App.config.formatLeagueSlugLabel(rawSlug),
+          };
+        })
+        .filter((item) => item.id && item.id !== 'undefined');
+    } catch {
+      // Si el buscador global falla, conservamos los resultados locales del directorio
+    }
+
+    const merged = new Map();
+    for (const t of [...localMatches, ...remoteMatches]) {
+      if (!merged.has(t.id)) {
+        merged.set(t.id, t);
+      } else if (!merged.get(t.id).logo && t.logo) {
+        merged.set(t.id, { ...merged.get(t.id), logo: t.logo });
+      }
+    }
+
+    return Array.from(merged.values()).toSorted((a, b) => {
+      const aNorm = App.config.normalizeText(a.name);
+      const bNorm = App.config.normalizeText(b.name);
+      const aStarts = aNorm.startsWith(normQuery) ? 0 : 1;
+      const bStarts = bNorm.startsWith(normQuery) ? 0 : 1;
+      if (aStarts !== bStarts) return aStarts - bStarts;
+      return a.name.localeCompare(b.name, 'es');
+    });
+  }
+
+  async function fetchTeamSchedule(teamId, leagueSlug = 'all', options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const idStr = String(teamId);
+    const directory = App.storage.cacheGet('teams:directory:featured') || [];
+    const dirTeam = directory.find((t) => String(t.id) === idStr);
+    const slug =
+      leagueSlug && leagueSlug !== 'all' && App.config.LEAGUE_MAP.has(leagueSlug)
+        ? leagueSlug
+        : dirTeam?.leagueSlug || leagueSlug || 'all';
+    const cacheKey = `schedule:${slug}:${idStr}`;
+
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return cached;
+    }
+
+    const fetchPair = async (targetSlug) => {
+      const pastUrl = `${ESPN_SITE_BASE}/${targetSlug}/teams/${idStr}/schedule`;
+      const nextUrl = `${ESPN_SITE_BASE}/${targetSlug}/teams/${idStr}/schedule?fixture=true`;
+      const [pastRes, nextRes] = await Promise.allSettled([
+        fetchJson(pastUrl, { timeoutMs: 8500, signal }),
+        fetchJson(nextUrl, { timeoutMs: 8500, signal }),
+      ]);
+      const pastData = pastRes.status === 'fulfilled' ? pastRes.value : null;
+      const nextData = nextRes.status === 'fulfilled' ? nextRes.value : null;
+      return { pastData, nextData };
+    };
+
+    let activeSlug = slug;
+    let { pastData, nextData } = await fetchPair(activeSlug);
+
+    // Si el slug original (ej. una copa como conmebol.recopa) no trae partidos recientes, resolver liga doméstica desde el directorio
+    let hasPast = Array.isArray(pastData?.events) && pastData.events.length > 0;
+    let hasNext = Array.isArray(nextData?.events) && nextData.events.length > 0;
+    if (!hasPast && !dirTeam) {
+      const fullDir = await loadTeamDirectory().catch(() => []);
+      const resolvedDir = fullDir.find((t) => String(t.id) === idStr);
+      if (resolvedDir && resolvedDir.leagueSlug && resolvedDir.leagueSlug !== activeSlug) {
+        activeSlug = resolvedDir.leagueSlug;
+        const domesticPair = await fetchPair(activeSlug);
+        if (domesticPair.pastData?.events?.length) {
+          pastData = domesticPair.pastData;
+          hasPast = true;
+        }
+        if (!hasNext && domesticPair.nextData?.events?.length) {
+          nextData = domesticPair.nextData;
+          hasNext = true;
+        }
+      }
+    }
+
+    if ((!hasPast || !hasNext) && activeSlug !== 'all') {
+      const allPair = await fetchPair('all');
+      if (!hasPast && allPair.pastData?.events?.length) pastData = allPair.pastData;
+      if (!hasNext && allPair.nextData?.events?.length) nextData = allPair.nextData;
+    }
+
+    if (!pastData && !nextData) {
+      throw new Error('No se pudo cargar el calendario de este equipo.');
+    }
+
+    const teamMeta = pastData?.team || nextData?.team || {};
+    const leagueMeta = App.config.LEAGUE_MAP.get(activeSlug) || {
+      slug: activeSlug,
+      name: dirTeam?.leagueName || teamMeta?.standingSummary || 'Fútbol',
+      shortName: activeSlug,
+      region: 'Internacional',
+      priority: 30,
+    };
+
+    const combinedRaw = [
+      ...(Array.isArray(pastData?.events) ? pastData.events : []),
+      ...(Array.isArray(nextData?.events) ? nextData.events : []),
+    ];
+
+    const normalized = combinedRaw
+      .map((ev) => {
+        const evLeagueSlug = ev?.league?.slug || activeSlug;
+        const curated =
+          App.config.LEAGUE_MAP.get(evLeagueSlug) ||
+          App.config.resolveLeagueFromSeasonSlug(ev?.season?.slug);
+        const evMeta = curated || {
+          slug: evLeagueSlug,
+          name: ev?.league?.name || ev?.seasonType?.name || leagueMeta.name,
+          shortName: ev?.league?.abbreviation || leagueMeta.shortName,
+          region: leagueMeta.region,
+          priority: leagueMeta.priority,
+        };
+        return normalizeEvent(ev, evMeta);
+      })
+      .filter(Boolean);
+
+    const unique = new Map();
+    for (const m of normalized) {
+      if (!unique.has(m.id)) unique.set(m.id, m);
+    }
+
+    const allEvents = Array.from(unique.values());
+
+    const pastMatches = allEvents
+      .filter((m) => m.state === 'post' || m.completed)
+      .toSorted((a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime());
+
+    const liveMatches = allEvents.filter((m) => m.state === 'in');
+
+    const upcomingMatches = allEvents
+      .filter((m) => m.state === 'pre' && !m.completed)
+      .toSorted((a, b) => new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime());
+
+    const recentForm = pastMatches.slice(0, 5).map((m) => {
+      const isHome = m.home.id === idStr;
+      const myScore = Number(isHome ? m.home.score : m.away.score);
+      const oppScore = Number(isHome ? m.away.score : m.home.score);
+      if (Number.isNaN(myScore) || Number.isNaN(oppScore)) return 'E';
+      if (myScore > oppScore) return 'V';
+      if (myScore < oppScore) return 'D';
+      return 'E';
+    });
+
+    const result = {
+      team: {
+        id: idStr,
+        name: teamMeta.displayName || teamMeta.name || 'Equipo',
+        shortName: teamMeta.shortDisplayName || teamMeta.displayName || teamMeta.name || 'Equipo',
+        abbreviation: teamMeta.abbreviation || '',
+        logo: extractLogo(teamMeta),
+        recordSummary: teamMeta.recordSummary || '',
+        standingSummary: teamMeta.standingSummary || '',
+        leagueSlug: slug,
+        leagueName: leagueMeta.name,
+      },
+      pastMatches,
+      liveMatches,
+      upcomingMatches,
+      recentForm,
+    };
+
+    App.storage.cacheSet(cacheKey, result, TTL_SCHEDULE_MS);
+    return result;
+  }
+
+  App.api = {
+    fetchMatchesForDate,
+    fetchRecentResults,
+    fetchMatchSummary,
+    fetchLeagueStandings,
+    fetchLeagueTeams,
+    loadTeamDirectory,
+    searchTeamsGlobal,
+    fetchTeamSchedule,
+  };
+})();

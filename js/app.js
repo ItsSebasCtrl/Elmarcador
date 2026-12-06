@@ -1,0 +1,1587 @@
+(function () {
+  'use strict';
+
+  const App = (window.ElMarcador = window.ElMarcador || {});
+
+  const initialPrefs = App.storage.getPreferences();
+
+  const state = {
+    activeView: 'today', // 'today' | 'results' | 'standings' | 'following' | 'search'
+    selectedDate: App.config.getTodayKey(),
+    recentRangeMode: false,
+    selectedLeague: 'featured', // 'featured' | 'global' | leagueSlug
+    statusFilter: 'all', // 'all' | 'live' | 'following' | 'finished' | 'scheduled'
+    matches: [],
+    matchesById: new Map(),
+    scoreSnapshot: new Map(), // matchId -> { state, homeScore, awayScore } para detectar goles
+    loadingMatches: false,
+    matchesError: null,
+    demoMode: false,
+    preferences: initialPrefs,
+    standingsLeague: initialPrefs.enabledLeagues[0] || 'esp.1',
+    standingsData: null,
+    standingsLoading: false,
+    standingsError: null,
+    followedTeams: App.storage.getFollowedTeams(),
+    suggestedTeams: App.config.FALLBACK_SUGGESTED_TEAMS,
+    scheduleCache: new Map(),
+    searchQuery: '',
+    searchLeagueShortcut: null,
+    searchResults: [],
+    searchLoading: false,
+    activeMatchDialog: null, // { match, summaryState, activeTab }
+    activeTeamDialog: null, // { team, scheduleState }
+    deferredInstallPrompt: null,
+    fetchController: null,
+    standingsController: null,
+    searchController: null,
+    liveIntervalId: null,
+  };
+
+  const ui = {};
+
+  // === Soporte para animaciones de salida en top-layer (Firefox / Safari) ===
+  let supportsDisplayTransition;
+  function canTransitionDisplay() {
+    if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+    if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+      return false;
+    }
+    const probe = document.createElement('div');
+    probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+    document.body.appendChild(probe);
+    getComputedStyle(probe).display;
+    probe.style.display = 'none';
+    supportsDisplayTransition = getComputedStyle(probe).display === 'block';
+    probe.remove();
+    return supportsDisplayTransition;
+  }
+
+  function supportsTopLayerExit() {
+    return Boolean(window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay());
+  }
+
+  async function closeTopLayer(dialog) {
+    if (!dialog.open) return;
+    if (!supportsTopLayerExit()) {
+      dialog.setAttribute('data-closing', '');
+      const animations = dialog.getAnimations({ subtree: true });
+      if (animations.length > 0) {
+        await Promise.race([
+          Promise.allSettled(animations.map((a) => a.finished)),
+          new Promise((resolve) => setTimeout(resolve, 400)),
+        ]);
+      }
+      if (!dialog.hasAttribute('data-closing')) return;
+      dialog.removeAttribute('data-closing');
+    }
+    dialog.close();
+  }
+
+  function setupDialog(dialog, onClosed) {
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      dialog.addEventListener('click', (event) => {
+        if (event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        const inside =
+          rect.top <= event.clientY &&
+          event.clientY <= rect.top + rect.height &&
+          rect.left <= event.clientX &&
+          event.clientX <= rect.left + rect.width;
+        if (!inside) {
+          closeTopLayer(dialog);
+        }
+      });
+    }
+
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      closeTopLayer(dialog);
+    });
+
+    dialog.addEventListener('click', (event) => {
+      if (event.target.closest('[data-dialog-close]')) {
+        closeTopLayer(dialog);
+      }
+    });
+
+    dialog.addEventListener('close', () => {
+      dialog.removeAttribute('data-closing');
+      if (onClosed) onClosed();
+    });
+  }
+
+  // === Tema Claro / Oscuro ===
+  function getEffectiveTheme() {
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    const content = meta?.content || 'light';
+    if (content === 'dark' || content === 'light') return content;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+
+  function applyTheme(scheme) {
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.content = scheme;
+  }
+
+  function toggleTheme() {
+    const current = getEffectiveTheme();
+    const target = current === 'dark' ? 'light' : 'dark';
+    App.storage.setStoredTheme(target);
+    applyTheme(target);
+    showToast(target === 'dark' ? 'Modo oscuro activado' : 'Modo claro editorial activado');
+  }
+
+  // === Notificaciones breves (Toast) y Alertas de Gol ===
+  let toastTimer = null;
+  function showToast(message, options = {}) {
+    const { isGoalAlert = false, duration = 2800 } = options;
+    const toast = App.dom.el('div', {
+      className: `toast${isGoalAlert ? ' is-goal-alert' : ''}`,
+      text: message,
+    });
+    ui.toastRegion.replaceChildren(toast);
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      ui.toastRegion.replaceChildren();
+    }, duration);
+  }
+
+  function playGoalChime() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+
+      const playTone = (freq, startOffset, dur) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + startOffset);
+        gain.gain.setValueAtTime(0.001, now + startOffset);
+        gain.gain.exponentialRampToValueAtTime(0.14, now + startOffset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + dur + 0.02);
+      };
+
+      playTone(587.33, 0, 0.16); // D5
+      playTone(880.0, 0.14, 0.28); // A5
+      setTimeout(() => ctx.close().catch(() => {}), 700);
+    } catch {
+      // Audio bloqueado hasta interacción previa del usuario
+    }
+  }
+
+  function getNotificationSupportInfo() {
+    const isFileProtocol = window.location.protocol === 'file:';
+    const hasApi = typeof window.Notification !== 'undefined';
+    const isSecure = window.isSecureContext || window.location.hostname === 'localhost';
+    return {
+      isFileProtocol,
+      canRequestNative: hasApi && !isFileProtocol && isSecure,
+      permission: hasApi ? window.Notification.permission : 'denied',
+    };
+  }
+
+  function dispatchGoalAlert(title, body) {
+    showToast(`${title} · ${body}`, { isGoalAlert: true, duration: 5500 });
+    if (state.preferences.alertSound) {
+      playGoalChime();
+    }
+    const notifInfo = getNotificationSupportInfo();
+    if (notifInfo.canRequestNative && notifInfo.permission === 'granted') {
+      try {
+        new Notification(title, { body, icon: 'icons/icon-192.png' });
+      } catch {
+        // Fallback visual ya mostrado
+      }
+    }
+  }
+
+  function detectScoreAlerts(nextMatches) {
+    if (!state.preferences.alertsEnabled || state.scoreSnapshot.size === 0) return;
+
+    const followedSet = getFollowedIdSet();
+    for (const m of nextMatches) {
+      const prev = state.scoreSnapshot.get(m.id);
+      if (!prev) continue;
+
+      const isRelevant =
+        state.preferences.alertScope === 'all' ||
+        followedSet.has(String(m.home.id)) ||
+        followedSet.has(String(m.away.id));
+      if (!isRelevant) continue;
+
+      if (prev.state === 'pre' && m.state === 'in') {
+        dispatchGoalAlert('¡Comenzó el partido!', `${m.home.shortName} vs ${m.away.shortName} (${m.leagueShortName})`);
+        continue;
+      }
+
+      if (m.state === 'in' || m.state === 'post') {
+        const prevHome = Number(prev.homeScore) || 0;
+        const prevAway = Number(prev.awayScore) || 0;
+        const nextHome = Number(m.home.score) || 0;
+        const nextAway = Number(m.away.score) || 0;
+
+        if (nextHome > prevHome) {
+          dispatchGoalAlert(
+            `¡GOL de ${m.home.shortName}!`,
+            `${m.home.shortName} ${nextHome} – ${nextAway} ${m.away.shortName} (${m.statusText})`,
+          );
+        } else if (nextAway > prevAway) {
+          dispatchGoalAlert(
+            `¡GOL de ${m.away.shortName}!`,
+            `${m.home.shortName} ${nextHome} – ${nextAway} ${m.away.shortName} (${m.statusText})`,
+          );
+        }
+      }
+    }
+  }
+
+  function updateScoreSnapshot(matches) {
+    const nextMap = new Map();
+    for (const m of matches) {
+      nextMap.set(m.id, {
+        state: m.state,
+        homeScore: m.home.score,
+        awayScore: m.away.score,
+      });
+    }
+    state.scoreSnapshot = nextMap;
+  }
+
+  // === Utilidades de equipo desde dataset ===
+  function extractTeamFromElement(target) {
+    return {
+      id: target.dataset.teamId,
+      name: target.dataset.teamName || 'Equipo',
+      shortName: target.dataset.teamShort || target.dataset.teamName || 'Equipo',
+      abbreviation: target.dataset.teamAbbr || '',
+      logo: target.dataset.teamLogo || '',
+      leagueSlug: target.dataset.leagueSlug || 'all',
+      leagueName: target.dataset.leagueName || 'Fútbol',
+    };
+  }
+
+  function getFollowedIdSet() {
+    return new Set(state.followedTeams.map((t) => String(t.id)));
+  }
+
+  // === Render: cabecera, pestañas y filtros ===
+  function renderMastheadDate() {
+    const todayKey = App.config.getTodayKey();
+    ui.editionDate.textContent = App.config.formatLongDate(todayKey);
+    ui.userTimezone.textContent = App.config.getUserTimezone();
+  }
+
+  function renderFollowingBadge() {
+    ui.followingBadge.textContent = String(state.followedTeams.length);
+  }
+
+  function renderAlertIndicator() {
+    ui.alertsActiveDot.hidden = !state.preferences.alertsEnabled;
+  }
+
+  function renderLiveSummary() {
+    const liveCount = state.matches.filter((m) => m.state === 'in').length;
+    if (liveCount > 0 && state.activeView === 'today' && state.selectedDate === App.config.getTodayKey()) {
+      const label = liveCount === 1 ? '1 partido en vivo' : `${liveCount} partidos en vivo`;
+      ui.liveSummary.replaceChildren(
+        App.dom.el('span', { className: 'live-dot', 'aria-hidden': 'true' }),
+        document.createTextNode(label),
+      );
+      ui.liveSummary.classList.add('has-live');
+    } else {
+      ui.liveSummary.replaceChildren();
+      ui.liveSummary.classList.remove('has-live');
+    }
+  }
+
+  function renderQuickDates() {
+    const todayKey = App.config.getTodayKey();
+    const items = [];
+
+    if (state.activeView === 'results') {
+      items.push({
+        kind: 'range7',
+        label: 'Últimos 7 días',
+        sub: 'Resumen',
+        active: state.recentRangeMode,
+      });
+      for (let offset = -1; offset >= -5; offset -= 1) {
+        const key = App.config.addDays(todayKey, offset);
+        const label =
+          offset === -1
+            ? 'Ayer'
+            : offset === -2
+              ? 'Anteayer'
+              : App.config.formatWeekdayShort(key);
+        items.push({
+          kind: 'date',
+          dateKey: key,
+          label,
+          sub: App.config.formatShortDate(key),
+          active: !state.recentRangeMode && state.selectedDate === key,
+        });
+      }
+    } else {
+      const offsets = [-2, -1, 0, 1, 2, 3];
+      for (const offset of offsets) {
+        const key = App.config.addDays(todayKey, offset);
+        const label =
+          offset === -1
+            ? 'Ayer'
+            : offset === 0
+              ? 'Hoy'
+              : offset === 1
+                ? 'Mañana'
+                : App.config.formatWeekdayShort(key);
+        items.push({
+          kind: 'date',
+          dateKey: key,
+          label,
+          sub: App.config.formatShortDate(key),
+          active: state.selectedDate === key,
+        });
+      }
+    }
+
+    const buttons = items.map((item) =>
+      App.dom.el(
+        'button',
+        {
+          type: 'button',
+          className: `quick-date-btn${item.active ? ' is-active' : ''}`,
+          dataset:
+            item.kind === 'range7'
+              ? { action: 'select-recent-range' }
+              : { action: 'select-date', dateKey: item.dateKey },
+        },
+        App.dom.el('span', { className: 'quick-date-label', text: item.label }),
+        App.dom.el('span', { className: 'quick-date-sub', text: item.sub }),
+      ),
+    );
+
+    ui.quickDates.replaceChildren(...buttons);
+    ui.dateInput.value = state.selectedDate;
+  }
+
+  function renderLeagueFilters() {
+    const activeLeagues = App.storage.getOrderedEnabledLeagues();
+    const isCustom = activeLeagues.length < App.config.LEAGUES.length;
+    const chips = [
+      { slug: 'featured', label: isCustom ? `Mis ligas (${activeLeagues.length})` : 'Europa + LatAm' },
+      { slug: 'global', label: 'Global (todas)' },
+      ...activeLeagues.map((l) => ({ slug: l.slug, label: l.shortName })),
+    ];
+
+    if (
+      state.selectedLeague !== 'featured' &&
+      state.selectedLeague !== 'global' &&
+      !activeLeagues.some((l) => l.slug === state.selectedLeague)
+    ) {
+      state.selectedLeague = 'featured';
+    }
+
+    const nodes = chips.map((chip) =>
+      App.dom.el('button', {
+        type: 'button',
+        className: `pill${state.selectedLeague === chip.slug ? ' is-active' : ''}`,
+        text: chip.label,
+        dataset: { action: 'select-league', leagueSlug: chip.slug },
+      }),
+    );
+    ui.leagueFilters.replaceChildren(...nodes);
+  }
+
+  function renderStatusFilters() {
+    const buttons = ui.statusFilters.querySelectorAll('[data-status]');
+    buttons.forEach((btn) => {
+      const status = btn.dataset.status;
+      btn.classList.toggle('is-active', status === state.statusFilter);
+      if (state.activeView === 'results') {
+        btn.hidden = status === 'live' || status === 'scheduled';
+      } else {
+        btn.hidden = false;
+      }
+    });
+  }
+
+  function renderMatchesHeader() {
+    const todayKey = App.config.getTodayKey();
+    if (state.activeView === 'results') {
+      ui.matchesHeading.textContent = 'Resultados pasados';
+      ui.matchesSubtitle.textContent = state.recentRangeMode
+        ? 'Encuentros finalizados en los últimos 7 días en tus ligas seleccionadas'
+        : `Resultados del ${App.config.formatLongDate(state.selectedDate)}`;
+    } else {
+      ui.matchesHeading.textContent =
+        state.selectedDate === todayKey ? 'Partidos del día' : 'Agenda de partidos';
+      ui.matchesSubtitle.textContent = `${App.config.formatLongDate(state.selectedDate)} · Hora local`;
+    }
+  }
+
+  function getFilteredMatches() {
+    const followedSet = getFollowedIdSet();
+    return state.matches.filter((m) => {
+      if (state.activeView === 'results' && !(m.state === 'post' || m.completed)) {
+        return false;
+      }
+      if (state.statusFilter === 'live') return m.state === 'in';
+      if (state.statusFilter === 'finished') return m.state === 'post' || m.completed;
+      if (state.statusFilter === 'scheduled') return m.state === 'pre' && !m.completed;
+      if (state.statusFilter === 'following') {
+        return followedSet.has(String(m.home.id)) || followedSet.has(String(m.away.id));
+      }
+      return true;
+    });
+  }
+
+  function renderMatchesFeed() {
+    renderMatchesHeader();
+    renderLiveSummary();
+    renderStatusFilters();
+    renderQuickDates();
+
+    if (state.demoMode) {
+      ui.matchesNotice.replaceChildren(
+        App.dom.createNoticeBanner(
+          'Mostrando datos de demostración (sin conexión a marcadores en vivo).',
+          'Reintentar conexión real',
+          'retry-load',
+        ),
+      );
+    } else {
+      ui.matchesNotice.replaceChildren();
+    }
+
+    if (state.loadingMatches) {
+      ui.matchesContainer.setAttribute('aria-busy', 'true');
+      ui.matchesContainer.replaceChildren(App.dom.createSkeletonFeed(2, 4));
+      return;
+    }
+
+    ui.matchesContainer.setAttribute('aria-busy', 'false');
+
+    if (state.matchesError) {
+      ui.matchesContainer.replaceChildren(
+        App.dom.createEmptyState({
+          title: 'No pudimos conectar con los marcadores',
+          description:
+            'Verifica tu conexión a internet o vuelve a intentarlo en unos segundos. También puedes probar el modo demostración para explorar la interfaz.',
+          buttons: [
+            { label: 'Reintentar ahora', primary: true, dataset: { action: 'retry-load' } },
+            { label: 'Ver demostración', primary: false, dataset: { action: 'enable-demo' } },
+          ],
+        }),
+      );
+      return;
+    }
+
+    const filtered = getFilteredMatches();
+    const followedSet = getFollowedIdSet();
+
+    if (filtered.length === 0) {
+      if (state.statusFilter === 'following') {
+        if (state.followedTeams.length === 0) {
+          ui.matchesContainer.replaceChildren(
+            App.dom.createEmptyState({
+              title: 'Todavía no sigues ningún equipo',
+              description: 'Busca tus clubes favoritos y márcalos con la estrella para ver todos sus partidos aquí.',
+              buttons: [{ label: 'Buscar equipos', primary: true, dataset: { action: 'go-search' } }],
+            }),
+          );
+        } else {
+          ui.matchesContainer.replaceChildren(
+            App.dom.createEmptyState({
+              title: 'Tus equipos no juegan en esta fecha',
+              description: 'Prueba ver todos los partidos de la jornada o revisa la pestaña "Mis equipos" para ver sus próximos encuentros.',
+              buttons: [
+                { label: 'Ver todos los partidos', primary: true, dataset: { action: 'reset-status' } },
+                { label: 'Ir a Mis equipos', primary: false, dataset: { action: 'go-following' } },
+              ],
+            }),
+          );
+        }
+        return;
+      }
+
+      if (state.statusFilter === 'live') {
+        ui.matchesContainer.replaceChildren(
+          App.dom.createEmptyState({
+            title: 'No hay partidos en vivo en este momento',
+            description: 'Cuando empiece algún encuentro de las ligas seleccionadas aparecerá aquí automáticamente.',
+            buttons: [{ label: 'Ver toda la jornada', primary: true, dataset: { action: 'reset-status' } }],
+          }),
+        );
+        return;
+      }
+
+      const emptyButtons = [];
+      if (state.selectedLeague !== 'global') {
+        emptyButtons.push({
+          label: 'Ver feed Global (todas las ligas)',
+          primary: true,
+          dataset: { action: 'select-league', leagueSlug: 'global' },
+        });
+      }
+      if (state.activeView === 'today') {
+        emptyButtons.push({
+          label: 'Ver resultados de ayer',
+          primary: false,
+          dataset: { action: 'select-date', dateKey: App.config.addDays(App.config.getTodayKey(), -1) },
+        });
+      }
+
+      ui.matchesContainer.replaceChildren(
+        App.dom.createEmptyState({
+          title: 'Sin partidos registrados para esta selección',
+          description:
+            'No hay encuentros programados en estas ligas para la fecha elegida. Puedes cambiar de día o revisar el feed global.',
+          buttons: emptyButtons,
+        }),
+      );
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+
+    if (state.statusFilter !== 'following' && followedSet.size > 0) {
+      const followedMatches = filtered.filter(
+        (m) => followedSet.has(String(m.home.id)) || followedSet.has(String(m.away.id)),
+      );
+      if (followedMatches.length > 0) {
+        frag.appendChild(
+          App.dom.createLeagueGroup(
+            'Tus equipos en esta jornada',
+            'Seguimiento personal',
+            followedMatches,
+            followedSet,
+            { showDateLabel: state.recentRangeMode },
+          ),
+        );
+      }
+    }
+
+    const groupFn =
+      typeof Object.groupBy === 'function'
+        ? Object.groupBy
+        : (items, fn) => {
+            const out = Object.create(null);
+            for (const item of items) {
+              const key = fn(item);
+              if (!out[key]) out[key] = [];
+              out[key].push(item);
+            }
+            return out;
+          };
+
+    const grouped = groupFn(filtered, (m) => `${m.leagueSlug}::${m.leagueName}`);
+    const leagueBuckets = Object.values(grouped).toSorted((a, b) => {
+      const pDiff = (a[0]?.leaguePriority ?? 50) - (b[0]?.leaguePriority ?? 50);
+      if (pDiff !== 0) return pDiff;
+      return (a[0]?.leagueName || '').localeCompare(b[0]?.leagueName || '', 'es');
+    });
+
+    for (const bucket of leagueBuckets) {
+      const first = bucket[0];
+      frag.appendChild(
+        App.dom.createLeagueGroup(first.leagueName, first.leagueRegion, bucket, followedSet, {
+          showDateLabel: state.recentRangeMode,
+        }),
+      );
+    }
+
+    ui.matchesContainer.replaceChildren(frag);
+  }
+
+  // === Render: Vista Tablas de Posiciones ===
+  function renderStandingsLeagueFilters() {
+    const orderedSlugs = state.preferences.leagueOrder;
+    const nodes = orderedSlugs
+      .map((slug) => App.config.LEAGUE_MAP.get(slug))
+      .filter(Boolean)
+      .map((league) =>
+        App.dom.el('button', {
+          type: 'button',
+          className: `pill${state.standingsLeague === league.slug ? ' is-active' : ''}`,
+          text: league.shortName,
+          dataset: { action: 'select-standings-league', leagueSlug: league.slug },
+        }),
+      );
+    ui.standingsLeagueFilters.replaceChildren(...nodes);
+  }
+
+  function renderStandingsView() {
+    renderStandingsLeagueFilters();
+    const meta = App.config.LEAGUE_MAP.get(state.standingsLeague);
+    ui.standingsSubtitle.textContent = meta
+      ? `${meta.name} (${meta.region}) · Pulsa cualquier club para ver su historial y próximos partidos.`
+      : 'Clasificación actualizada por competición.';
+
+    if (state.standingsLoading) {
+      ui.standingsContainer.replaceChildren(App.dom.createSkeletonFeed(1, 6));
+      return;
+    }
+
+    if (state.standingsError) {
+      ui.standingsContainer.replaceChildren(
+        App.dom.createEmptyState({
+          title: 'No se pudo cargar la tabla de posiciones',
+          description: 'Verifica tu conexión o intenta con otra competición.',
+          buttons: [{ label: 'Reintentar', primary: true, dataset: { action: 'retry-standings' } }],
+        }),
+      );
+      return;
+    }
+
+    if (!state.standingsData || state.standingsData.groups.length === 0) {
+      ui.standingsContainer.replaceChildren(
+        App.dom.createEmptyState({
+          title: 'Sin tabla disponible en este momento',
+          description: 'Esta competición aún no tiene fase de tabla activa o se encuentra entre temporadas.',
+        }),
+      );
+      return;
+    }
+
+    ui.standingsContainer.replaceChildren(
+      App.dom.createStandingsView(state.standingsData, getFollowedIdSet()),
+    );
+  }
+
+  async function loadStandings(options = {}) {
+    const { forceRefresh = false } = options;
+    if (state.standingsController) state.standingsController.abort();
+    state.standingsController = new AbortController();
+
+    state.standingsLoading = true;
+    state.standingsError = null;
+    renderStandingsView();
+
+    try {
+      const data = await App.api.fetchLeagueStandings(state.standingsLeague, {
+        forceRefresh,
+        signal: state.standingsController.signal,
+      });
+      state.standingsData = data;
+      state.standingsLoading = false;
+      renderStandingsView();
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      state.standingsLoading = false;
+      state.standingsError = err;
+      state.standingsData = null;
+      renderStandingsView();
+    }
+  }
+
+  // === Render: Barra lateral ===
+  function renderSidebar() {
+    const followedSet = getFollowedIdSet();
+
+    if (state.followedTeams.length === 0) {
+      ui.sidebarFollowingList.replaceChildren(
+        App.dom.el('p', {
+          className: 'sidebar-hint',
+          text: 'Aún no sigues equipos. Toca cualquier estrella para armar tu portada personal.',
+        }),
+      );
+    } else {
+      ui.sidebarFollowingList.replaceChildren(
+        ...state.followedTeams.map((team) => App.dom.createSidebarTeamItem(team, true)),
+      );
+    }
+
+    const suggestions = state.suggestedTeams
+      .filter((t) => !followedSet.has(String(t.id)))
+      .slice(0, 6);
+
+    if (suggestions.length === 0) {
+      ui.sidebarSuggestionsList.replaceChildren(
+        App.dom.el('p', { className: 'sidebar-hint', text: 'Ya sigues todos los clubes sugeridos. Usa el buscador para encontrar más.' }),
+      );
+    } else {
+      ui.sidebarSuggestionsList.replaceChildren(
+        ...suggestions.map((team) => App.dom.createSidebarTeamItem(team, false)),
+      );
+    }
+  }
+
+  // === Render: Vista Mis equipos ===
+  function renderFollowingView() {
+    if (state.followedTeams.length === 0) {
+      const starterGrid = App.dom.el(
+        'div',
+        { className: 'team-grid' },
+        ...state.suggestedTeams.map((team) => App.dom.createTeamCard(team, false)),
+      );
+
+      ui.followingContainer.replaceChildren(
+        App.dom.createEmptyState({
+          title: 'Arma tu lista de equipos favoritos',
+          description:
+            'Sigue a tus clubes de Europa o Latinoamérica para ver aquí su racha, último resultado y próximo partido apenas abras la página.',
+          buttons: [{ label: 'Buscar cualquier equipo', primary: true, dataset: { action: 'go-search' } }],
+        }),
+        App.dom.el('h2', { className: 'detail-heading', text: 'Clubes sugeridos para empezar' }),
+        starterGrid,
+      );
+      return;
+    }
+
+    const cards = state.followedTeams.map((team) => {
+      const scheduleEntry = state.scheduleCache.get(String(team.id));
+      return App.dom.createFollowedTeamCard(team, scheduleEntry);
+    });
+
+    ui.followingContainer.replaceChildren(
+      App.dom.el('div', { className: 'following-cards' }, ...cards),
+    );
+  }
+
+  async function ensureFollowedSchedulesLoaded() {
+    const toLoad = state.followedTeams.filter((team) => {
+      const entry = state.scheduleCache.get(String(team.id));
+      return !entry || (!entry.loading && !entry.data && entry.error);
+    });
+
+    if (toLoad.length === 0) return;
+
+    toLoad.forEach((team) => {
+      state.scheduleCache.set(String(team.id), { loading: true, error: null, data: null });
+    });
+    renderFollowingView();
+
+    await Promise.allSettled(
+      toLoad.map(async (team) => {
+        try {
+          const data = await App.api.fetchTeamSchedule(team.id, team.leagueSlug);
+          state.scheduleCache.set(String(team.id), { loading: false, error: null, data });
+        } catch (err) {
+          state.scheduleCache.set(String(team.id), { loading: false, error: err, data: null });
+        }
+        if (state.activeView === 'following') {
+          renderFollowingView();
+        }
+      }),
+    );
+  }
+
+  // === Render: Vista Buscar equipos ===
+  function renderSearchLeagueShortcuts() {
+    const shortcuts = App.config.DIRECTORY_LEAGUES.map((slug) => App.config.LEAGUE_MAP.get(slug)).filter(Boolean);
+    const nodes = shortcuts.map((league) =>
+      App.dom.el('button', {
+        type: 'button',
+        className: `pill${state.searchLeagueShortcut === league.slug ? ' is-active' : ''}`,
+        text: league.shortName,
+        dataset: { action: 'browse-league-teams', leagueSlug: league.slug },
+      }),
+    );
+    ui.searchLeagueShortcuts.replaceChildren(...nodes);
+  }
+
+  function renderSearchView() {
+    renderSearchLeagueShortcuts();
+    const followedSet = getFollowedIdSet();
+
+    if (state.searchLoading) {
+      ui.searchStatus.textContent = 'Buscando equipos…';
+      ui.searchResults.replaceChildren(App.dom.createSkeletonFeed(1, 3));
+      return;
+    }
+
+    if (!state.searchQuery && !state.searchLeagueShortcut) {
+      ui.searchStatus.textContent = 'Clubes populares — escribe arriba o elige una liga para explorar todos sus equipos.';
+      ui.searchResults.replaceChildren(
+        ...state.suggestedTeams.map((team) => App.dom.createTeamCard(team, followedSet.has(String(team.id)))),
+      );
+      return;
+    }
+
+    if (state.searchResults.length === 0) {
+      ui.searchStatus.textContent = '';
+      ui.searchResults.replaceChildren(
+        App.dom.createEmptyState({
+          title: `Sin resultados para "${state.searchQuery}"`,
+          description: 'Prueba con otro nombre, sin abreviaturas, o explora una de las ligas de arriba.',
+        }),
+      );
+      return;
+    }
+
+    if (state.searchLeagueShortcut) {
+      const league = App.config.LEAGUE_MAP.get(state.searchLeagueShortcut);
+      ui.searchStatus.textContent = `${state.searchResults.length} equipos en ${league?.name || state.searchLeagueShortcut}`;
+    } else {
+      ui.searchStatus.textContent = `${state.searchResults.length} equipos encontrados para "${state.searchQuery}"`;
+    }
+
+    ui.searchResults.replaceChildren(
+      ...state.searchResults.map((team) => App.dom.createTeamCard(team, followedSet.has(String(team.id)))),
+    );
+  }
+
+  async function executeTeamSearch(query) {
+    const trimmed = query.trim();
+    state.searchQuery = trimmed;
+    state.searchLeagueShortcut = null;
+
+    if (state.searchController) state.searchController.abort();
+
+    if (!trimmed) {
+      state.searchLoading = false;
+      state.searchResults = [];
+      renderSearchView();
+      return;
+    }
+
+    state.searchController = new AbortController();
+    state.searchLoading = true;
+    renderSearchView();
+
+    try {
+      const results = await App.api.searchTeamsGlobal(trimmed, {
+        signal: state.searchController.signal,
+      });
+      state.searchResults = results;
+      state.searchLoading = false;
+      renderSearchView();
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      state.searchLoading = false;
+      state.searchResults = [];
+      ui.searchStatus.textContent = 'No se pudo completar la búsqueda. Verifica tu conexión.';
+      ui.searchResults.replaceChildren();
+    }
+  }
+
+  async function browseLeagueTeams(leagueSlug) {
+    if (state.searchController) state.searchController.abort();
+    state.searchController = new AbortController();
+    state.searchQuery = '';
+    ui.pageSearchInput.value = '';
+    state.searchLeagueShortcut = leagueSlug;
+    state.searchLoading = true;
+    renderSearchView();
+
+    try {
+      const teams = await App.api.fetchLeagueTeams(leagueSlug, {
+        signal: state.searchController.signal,
+      });
+      state.searchResults = teams;
+      state.searchLoading = false;
+      renderSearchView();
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      state.searchLoading = false;
+      state.searchResults = [];
+      ui.searchStatus.textContent = 'No se pudieron cargar los clubes de esta liga.';
+      ui.searchResults.replaceChildren();
+    }
+  }
+
+  // === Carga de partidos ===
+  async function loadMatches(options = {}) {
+    const { forceRefresh = false, silent = false, checkAlerts = false } = options;
+
+    if (state.fetchController) state.fetchController.abort();
+    state.fetchController = new AbortController();
+
+    state.demoMode = false;
+    state.matchesError = null;
+    if (!silent) {
+      state.loadingMatches = true;
+      renderMatchesFeed();
+    }
+
+    try {
+      let result;
+      if (state.activeView === 'results' && state.recentRangeMode) {
+        result = await App.api.fetchRecentResults(7, {
+          leagueSlug: state.selectedLeague,
+          forceRefresh,
+          signal: state.fetchController.signal,
+        });
+      } else {
+        result = await App.api.fetchMatchesForDate(state.selectedDate, {
+          leagueSlug: state.selectedLeague,
+          forceRefresh,
+          signal: state.fetchController.signal,
+        });
+      }
+
+      if (checkAlerts && state.activeView === 'today' && state.selectedDate === App.config.getTodayKey()) {
+        detectScoreAlerts(result.matches);
+      }
+      if (state.activeView === 'today' && state.selectedDate === App.config.getTodayKey()) {
+        updateScoreSnapshot(result.matches);
+      }
+
+      state.matches = result.matches;
+      state.matchesById = new Map(result.matches.map((m) => [m.id, m]));
+      state.loadingMatches = false;
+      renderMatchesFeed();
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      state.loadingMatches = false;
+      if (!silent) {
+        state.matchesError = err;
+        state.matches = [];
+        renderMatchesFeed();
+      }
+    }
+  }
+
+  function enableDemoMode() {
+    state.demoMode = true;
+    state.matchesError = null;
+    state.loadingMatches = false;
+    const demoList = App.config.buildDemoMatches(state.selectedDate);
+    state.matches = demoList;
+    state.matchesById = new Map(demoList.map((m) => [m.id, m]));
+    renderMatchesFeed();
+  }
+
+  // === Cambio de vista principal ===
+  function switchView(viewName) {
+    state.activeView = viewName;
+
+    ui.navTabs.forEach((tab) => {
+      if (tab.dataset.view === viewName) {
+        tab.setAttribute('aria-current', 'page');
+      } else {
+        tab.removeAttribute('aria-current');
+      }
+    });
+
+    const isMatchesView = viewName === 'today' || viewName === 'results';
+    ui.viewMatches.hidden = !isMatchesView;
+    ui.viewStandings.hidden = viewName !== 'standings';
+    ui.viewFollowing.hidden = viewName !== 'following';
+    ui.viewSearch.hidden = viewName !== 'search';
+
+    if (viewName === 'today') {
+      state.recentRangeMode = false;
+      state.selectedDate = App.config.getTodayKey();
+      state.statusFilter = 'all';
+      loadMatches();
+    } else if (viewName === 'results') {
+      state.recentRangeMode = true;
+      state.selectedDate = App.config.addDays(App.config.getTodayKey(), -1);
+      state.statusFilter = 'finished';
+      loadMatches();
+    } else if (viewName === 'standings') {
+      loadStandings();
+    } else if (viewName === 'following') {
+      renderFollowingView();
+      ensureFollowedSchedulesLoaded();
+    } else if (viewName === 'search') {
+      renderSearchView();
+      ui.pageSearchInput.focus();
+    }
+  }
+
+  // === Modales: Detalle de partido, Ficha de equipo y Personalización ===
+  function renderActiveMatchDialog() {
+    if (!state.activeMatchDialog) return;
+    const { match, summaryState, activeTab } = state.activeMatchDialog;
+    ui.matchDialogBody.replaceChildren(
+      App.dom.createMatchDialogBody(match, summaryState, getFollowedIdSet(), activeTab),
+    );
+  }
+
+  async function openMatchModal(matchId) {
+    const match = state.matchesById.get(String(matchId));
+    if (!match) return;
+
+    ui.matchDialogLeague.textContent = `${match.leagueName} · ${match.leagueRegion}`;
+    ui.matchDialogTitle.textContent = `${match.home.shortName} vs ${match.away.shortName}`;
+
+    state.activeMatchDialog = {
+      match,
+      summaryState: { loading: !match.isDemo, error: null, data: null },
+      activeTab: 'summary',
+    };
+
+    renderActiveMatchDialog();
+    ui.matchDialog.showModal();
+
+    if (match.isDemo) return;
+
+    try {
+      const summary = await App.api.fetchMatchSummary(match.leagueSlug, match.id);
+      if (state.activeMatchDialog?.match.id !== match.id) return;
+      state.activeMatchDialog.summaryState = { loading: false, error: null, data: summary };
+      renderActiveMatchDialog();
+    } catch (err) {
+      if (state.activeMatchDialog?.match.id !== match.id) return;
+      state.activeMatchDialog.summaryState = { loading: false, error: err, data: null };
+      renderActiveMatchDialog();
+    }
+  }
+
+  async function openTeamModal(team) {
+    if (ui.matchDialog.open) {
+      ui.matchDialog.close();
+    }
+
+    ui.teamDialogLeague.textContent = team.leagueName || 'Fútbol';
+    ui.teamDialogTitle.textContent = team.name;
+
+    const existing = state.scheduleCache.get(String(team.id));
+    const initialScheduleState = existing?.data
+      ? existing
+      : { loading: true, error: null, data: null };
+
+    state.activeTeamDialog = { team, scheduleState: initialScheduleState };
+
+    ui.teamDialogBody.replaceChildren(
+      App.dom.createTeamDialogBody(team, initialScheduleState, App.storage.isTeamFollowed(team.id)),
+    );
+    ui.teamDialog.showModal();
+
+    if (existing?.data) return;
+
+    try {
+      const data = await App.api.fetchTeamSchedule(team.id, team.leagueSlug);
+      const loadedState = { loading: false, error: null, data };
+      state.scheduleCache.set(String(team.id), loadedState);
+      if (state.activeTeamDialog?.team.id !== team.id) return;
+      state.activeTeamDialog.scheduleState = loadedState;
+      ui.teamDialogLeague.textContent = data.team.leagueName || team.leagueName || 'Fútbol';
+      ui.teamDialogBody.replaceChildren(
+        App.dom.createTeamDialogBody(team, loadedState, App.storage.isTeamFollowed(team.id)),
+      );
+    } catch (err) {
+      const errState = { loading: false, error: err, data: null };
+      if (state.activeTeamDialog?.team.id !== team.id) return;
+      state.activeTeamDialog.scheduleState = errState;
+      ui.teamDialogBody.replaceChildren(
+        App.dom.createTeamDialogBody(team, errState, App.storage.isTeamFollowed(team.id)),
+      );
+    }
+  }
+
+  function renderSettingsDialog() {
+    ui.settingsDialogBody.replaceChildren(
+      App.dom.createSettingsDialogBody(state.preferences, getNotificationSupportInfo()),
+    );
+  }
+
+  function openSettingsModal() {
+    renderSettingsDialog();
+    ui.settingsDialog.showModal();
+  }
+
+  function applyUpdatedPreferences(nextPrefs, reloadFeed = false) {
+    state.preferences = App.storage.savePreferences(nextPrefs);
+    renderAlertIndicator();
+    renderLeagueFilters();
+    if (state.activeView === 'standings') {
+      renderStandingsLeagueFilters();
+    }
+    if (ui.settingsDialog.open) {
+      renderSettingsDialog();
+    }
+    if (reloadFeed && (state.activeView === 'today' || state.activeView === 'results')) {
+      loadMatches();
+    }
+  }
+
+  function handleToggleFollow(team) {
+    const result = App.storage.toggleFollowTeam(team);
+    state.followedTeams = result.teams;
+    renderFollowingBadge();
+    renderSidebar();
+
+    if (state.activeView === 'today' || state.activeView === 'results') {
+      renderMatchesFeed();
+    } else if (state.activeView === 'standings') {
+      renderStandingsView();
+    } else if (state.activeView === 'following') {
+      renderFollowingView();
+      if (result.followed) ensureFollowedSchedulesLoaded();
+    } else if (state.activeView === 'search') {
+      renderSearchView();
+    }
+
+    if (ui.matchDialog.open && state.activeMatchDialog) {
+      renderActiveMatchDialog();
+    }
+
+    if (ui.teamDialog.open && state.activeTeamDialog) {
+      ui.teamDialogBody.replaceChildren(
+        App.dom.createTeamDialogBody(
+          state.activeTeamDialog.team,
+          state.activeTeamDialog.scheduleState,
+          App.storage.isTeamFollowed(state.activeTeamDialog.team.id),
+        ),
+      );
+    }
+
+    showToast(result.followed ? `Siguiendo a ${team.name}` : `Dejaste de seguir a ${team.name}`);
+  }
+
+  // === Precarga silenciosa del directorio de ligas ===
+  async function warmDirectoryAndSuggestions() {
+    try {
+      const directory = await App.api.loadTeamDirectory();
+      if (!directory || directory.length === 0) return;
+
+      const resolvedSuggestions = [];
+      for (const targetName of App.config.SUGGESTED_CLUB_NAMES) {
+        const normTarget = App.config.normalizeText(targetName);
+        const match =
+          directory.find((t) => App.config.normalizeText(t.name) === normTarget) ||
+          directory.find((t) => App.config.normalizeText(t.name).includes(normTarget));
+        if (match && !resolvedSuggestions.some((s) => s.id === match.id)) {
+          resolvedSuggestions.push(match);
+        }
+      }
+
+      if (resolvedSuggestions.length >= 4) {
+        state.suggestedTeams = resolvedSuggestions;
+        renderSidebar();
+        if (state.activeView === 'following' && state.followedTeams.length === 0) {
+          renderFollowingView();
+        }
+        if (state.activeView === 'search' && !state.searchQuery && !state.searchLeagueShortcut) {
+          renderSearchView();
+        }
+      }
+    } catch {
+      // Conserva las sugerencias iniciales verificadas
+    }
+  }
+
+  // === Delegación global de eventos ===
+  async function handleDelegatedAction(event) {
+    const actionTarget = event.target.closest('[data-action]');
+    if (!actionTarget) return;
+
+    const action = actionTarget.dataset.action;
+
+    switch (action) {
+      case 'toggle-follow':
+        handleToggleFollow(extractTeamFromElement(actionTarget));
+        break;
+      case 'open-match':
+        openMatchModal(actionTarget.dataset.matchId);
+        break;
+      case 'select-match-tab':
+        if (state.activeMatchDialog) {
+          state.activeMatchDialog.activeTab = actionTarget.dataset.matchTab;
+          renderActiveMatchDialog();
+          document.getElementById(`match-tab-${state.activeMatchDialog.activeTab}`)?.focus();
+        }
+        break;
+      case 'open-team':
+        openTeamModal(extractTeamFromElement(actionTarget));
+        break;
+      case 'select-date':
+        state.recentRangeMode = false;
+        state.selectedDate = actionTarget.dataset.dateKey;
+        loadMatches();
+        break;
+      case 'select-recent-range':
+        state.recentRangeMode = true;
+        loadMatches();
+        break;
+      case 'select-league':
+        state.selectedLeague = actionTarget.dataset.leagueSlug;
+        renderLeagueFilters();
+        loadMatches();
+        break;
+      case 'select-standings-league':
+        state.standingsLeague = actionTarget.dataset.leagueSlug;
+        loadStandings();
+        break;
+      case 'retry-standings':
+        loadStandings({ forceRefresh: true });
+        break;
+      case 'browse-league-teams':
+        browseLeagueTeams(actionTarget.dataset.leagueSlug);
+        break;
+      case 'retry-load':
+        loadMatches({ forceRefresh: true });
+        break;
+      case 'enable-demo':
+        enableDemoMode();
+        break;
+      case 'reset-status':
+        state.statusFilter = state.activeView === 'results' ? 'finished' : 'all';
+        renderMatchesFeed();
+        break;
+      case 'go-search':
+        switchView('search');
+        break;
+      case 'go-following':
+        switchView('following');
+        break;
+      case 'set-alert-scope':
+        applyUpdatedPreferences({ ...state.preferences, alertScope: actionTarget.dataset.scope });
+        break;
+      case 'test-alert':
+        dispatchGoalAlert('¡GOL de prueba!', 'Real Madrid 2 – 1 Barcelona (67\')');
+        break;
+      case 'request-notif-perm':
+        if (typeof window.Notification !== 'undefined') {
+          try {
+            const perm = await window.Notification.requestPermission();
+            renderSettingsDialog();
+            showToast(perm === 'granted' ? 'Notificaciones activadas' : 'Permiso de notificaciones no concedido');
+          } catch {
+            showToast('No se pudo solicitar permiso de notificaciones');
+          }
+        }
+        break;
+      case 'move-league': {
+        const slug = actionTarget.dataset.leagueSlug;
+        const dir = Number(actionTarget.dataset.dir);
+        const order = [...state.preferences.leagueOrder];
+        const idx = order.indexOf(slug);
+        const nextIdx = idx + dir;
+        if (idx >= 0 && nextIdx >= 0 && nextIdx < order.length) {
+          const [moved] = order.splice(idx, 1);
+          order.splice(nextIdx, 0, moved);
+          applyUpdatedPreferences({ ...state.preferences, leagueOrder: order }, true);
+        }
+        break;
+      }
+      case 'reset-prefs':
+        state.preferences = App.storage.resetPreferences();
+        renderAlertIndicator();
+        renderLeagueFilters();
+        renderSettingsDialog();
+        if (state.activeView === 'today' || state.activeView === 'results') {
+          loadMatches();
+        }
+        showToast('Ligas y alertas restablecidas');
+        break;
+      default:
+        break;
+    }
+  }
+
+  function handleSettingsChange(event) {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+
+    if (target.dataset.prefToggle) {
+      const key = target.dataset.prefToggle;
+      applyUpdatedPreferences({ ...state.preferences, [key]: target.checked });
+      if (key === 'alertsEnabled') {
+        showToast(target.checked ? 'Alertas en vivo activadas' : 'Alertas en vivo desactivadas');
+      }
+      return;
+    }
+
+    if (target.dataset.leagueToggle) {
+      const slug = target.dataset.leagueToggle;
+      const current = new Set(state.preferences.enabledLeagues);
+      if (target.checked) {
+        current.add(slug);
+      } else {
+        if (current.size <= 1) {
+          target.checked = true;
+          showToast('Debes dejar al menos una liga activa en portada');
+          return;
+        }
+        current.delete(slug);
+      }
+      applyUpdatedPreferences(
+        { ...state.preferences, enabledLeagues: Array.from(current) },
+        true,
+      );
+    }
+  }
+
+  // Navegación por teclado en pestañas del modal de partido (flechas izquierda/derecha)
+  function handleMatchTabKeydown(event) {
+    const tab = event.target.closest('[role="tab"][data-match-tab]');
+    if (!tab || !state.activeMatchDialog) return;
+
+    const order = ['summary', 'lineups', 'form'];
+    const currentIdx = order.indexOf(tab.dataset.matchTab);
+    if (currentIdx < 0) return;
+
+    let nextIdx = currentIdx;
+    if (event.key === 'ArrowRight') nextIdx = (currentIdx + 1) % order.length;
+    else if (event.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + order.length) % order.length;
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = order.length - 1;
+    else return;
+
+    event.preventDefault();
+    state.activeMatchDialog.activeTab = order[nextIdx];
+    renderActiveMatchDialog();
+    document.getElementById(`match-tab-${order[nextIdx]}`)?.focus();
+  }
+
+  function startLiveAutoRefresh() {
+    if (state.liveIntervalId) clearInterval(state.liveIntervalId);
+    state.liveIntervalId = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (state.demoMode || state.activeView !== 'today') return;
+      if (state.selectedDate !== App.config.getTodayKey()) return;
+      const hasLiveOrAlerts = state.matches.some((m) => m.state === 'in') || state.preferences.alertsEnabled;
+      if (hasLiveOrAlerts) {
+        loadMatches({ forceRefresh: true, silent: true, checkAlerts: true });
+      }
+    }, 60 * 1000);
+  }
+
+  // === Registro seguro de PWA (solo en HTTPS / localhost, nunca rompe file://) ===
+  function initPwaSupport() {
+    const isHttpApp =
+      window.location.protocol === 'https:' ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+
+    if (isHttpApp && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {
+        // Silencioso si el navegador restringe el registro
+      });
+    }
+
+    window.addEventListener('beforeinstallprompt', (event) => {
+      event.preventDefault();
+      state.deferredInstallPrompt = event;
+      ui.installAppBtn.hidden = false;
+    });
+
+    window.addEventListener('appinstalled', () => {
+      state.deferredInstallPrompt = null;
+      ui.installAppBtn.hidden = true;
+      showToast('El Marcador instalada como app');
+    });
+
+    ui.installAppBtn.addEventListener('click', async () => {
+      if (!state.deferredInstallPrompt) return;
+      state.deferredInstallPrompt.prompt();
+      const choice = await state.deferredInstallPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        ui.installAppBtn.hidden = true;
+      }
+      state.deferredInstallPrompt = null;
+    });
+  }
+
+  function bindEvents() {
+    document.body.addEventListener('click', handleDelegatedAction);
+    ui.settingsDialog.addEventListener('change', handleSettingsChange);
+    ui.matchDialog.addEventListener('keydown', handleMatchTabKeydown);
+
+    ui.brandHome.addEventListener('click', (event) => {
+      event.preventDefault();
+      state.selectedLeague = 'featured';
+      renderLeagueFilters();
+      switchView('today');
+    });
+
+    ui.themeToggle.addEventListener('click', toggleTheme);
+    ui.settingsBtn.addEventListener('click', openSettingsModal);
+
+    ui.refreshBtn.addEventListener('click', async () => {
+      ui.refreshBtn.classList.add('is-spinning');
+      App.storage.clearApiCache();
+      state.scheduleCache.clear();
+      try {
+        if (state.activeView === 'today' || state.activeView === 'results') {
+          await loadMatches({ forceRefresh: true, checkAlerts: true });
+        } else if (state.activeView === 'standings') {
+          await loadStandings({ forceRefresh: true });
+        } else if (state.activeView === 'following') {
+          await ensureFollowedSchedulesLoaded();
+        } else if (state.activeView === 'search' && state.searchQuery) {
+          await executeTeamSearch(state.searchQuery);
+        }
+        showToast('Marcadores actualizados');
+      } finally {
+        ui.refreshBtn.classList.remove('is-spinning');
+      }
+    });
+
+    ui.navTabs.forEach((tab) => {
+      tab.addEventListener('click', () => switchView(tab.dataset.view));
+    });
+
+    ui.sidebarManageBtn.addEventListener('click', () => switchView('following'));
+    ui.goToSearchBtn.addEventListener('click', () => switchView('search'));
+
+    ui.datePrevBtn.addEventListener('click', () => {
+      state.recentRangeMode = false;
+      state.selectedDate = App.config.addDays(state.selectedDate, -1);
+      loadMatches();
+    });
+
+    ui.dateNextBtn.addEventListener('click', () => {
+      state.recentRangeMode = false;
+      state.selectedDate = App.config.addDays(state.selectedDate, 1);
+      loadMatches();
+    });
+
+    ui.dateInput.addEventListener('change', () => {
+      if (!ui.dateInput.value) return;
+      state.recentRangeMode = false;
+      state.selectedDate = ui.dateInput.value;
+      loadMatches();
+    });
+
+    ui.statusFilters.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-status]');
+      if (!btn) return;
+      state.statusFilter = btn.dataset.status;
+      renderMatchesFeed();
+    });
+
+    ui.headerSearchForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const q = ui.headerSearchInput.value.trim();
+      ui.pageSearchInput.value = q;
+      switchView('search');
+      executeTeamSearch(q);
+    });
+
+    let searchDebounce = null;
+    ui.pageSearchForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (searchDebounce) clearTimeout(searchDebounce);
+      executeTeamSearch(ui.pageSearchInput.value);
+    });
+
+    ui.pageSearchInput.addEventListener('input', () => {
+      if (searchDebounce) clearTimeout(searchDebounce);
+      const val = ui.pageSearchInput.value;
+      if (!val.trim()) {
+        executeTeamSearch('');
+        return;
+      }
+      searchDebounce = setTimeout(() => {
+        executeTeamSearch(val);
+      }, 300);
+    });
+
+    // Sincronización entre pestañas (tema, equipos seguidos y preferencias)
+    window.addEventListener('storage', (event) => {
+      if (event.key === App.storage.KEYS.THEME) {
+        applyTheme(event.newValue || 'light');
+      }
+      if (event.key === App.storage.KEYS.FOLLOWED) {
+        state.followedTeams = App.storage.getFollowedTeams();
+        renderFollowingBadge();
+        renderSidebar();
+        if (state.activeView === 'today' || state.activeView === 'results') {
+          renderMatchesFeed();
+        } else if (state.activeView === 'standings') {
+          renderStandingsView();
+        } else if (state.activeView === 'following') {
+          renderFollowingView();
+        } else if (state.activeView === 'search') {
+          renderSearchView();
+        }
+      }
+      if (event.key === App.storage.KEYS.PREFS) {
+        state.preferences = App.storage.getPreferences();
+        renderAlertIndicator();
+        renderLeagueFilters();
+        if (ui.settingsDialog.open) renderSettingsDialog();
+      }
+    });
+
+    setupDialog(ui.matchDialog, () => {
+      state.activeMatchDialog = null;
+    });
+    setupDialog(ui.teamDialog, () => {
+      state.activeTeamDialog = null;
+    });
+    setupDialog(ui.settingsDialog);
+  }
+
+  function init() {
+    ui.editionDate = document.getElementById('edition-date');
+    ui.userTimezone = document.getElementById('user-timezone');
+    ui.liveSummary = document.getElementById('live-summary');
+    ui.installAppBtn = document.getElementById('install-app-btn');
+    ui.settingsBtn = document.getElementById('settings-btn');
+    ui.alertsActiveDot = document.getElementById('alerts-active-dot');
+    ui.refreshBtn = document.getElementById('refresh-btn');
+    ui.themeToggle = document.getElementById('theme-toggle');
+    ui.brandHome = document.getElementById('brand-home');
+    ui.headerSearchForm = document.getElementById('header-search-form');
+    ui.headerSearchInput = document.getElementById('header-search-input');
+    ui.navTabs = Array.from(document.querySelectorAll('.nav-tab'));
+    ui.followingBadge = document.getElementById('following-count-badge');
+
+    ui.viewMatches = document.getElementById('view-matches');
+    ui.viewStandings = document.getElementById('view-standings');
+    ui.viewFollowing = document.getElementById('view-following');
+    ui.viewSearch = document.getElementById('view-search');
+
+    ui.matchesHeading = document.getElementById('matches-heading');
+    ui.matchesSubtitle = document.getElementById('matches-subtitle');
+    ui.datePrevBtn = document.getElementById('date-prev-btn');
+    ui.dateNextBtn = document.getElementById('date-next-btn');
+    ui.dateInput = document.getElementById('match-date-input');
+    ui.quickDates = document.getElementById('quick-dates');
+    ui.statusFilters = document.getElementById('status-filters');
+    ui.leagueFilters = document.getElementById('league-filters');
+    ui.matchesNotice = document.getElementById('matches-notice');
+    ui.matchesContainer = document.getElementById('matches-container');
+
+    ui.standingsSubtitle = document.getElementById('standings-subtitle');
+    ui.standingsLeagueFilters = document.getElementById('standings-league-filters');
+    ui.standingsContainer = document.getElementById('standings-container');
+
+    ui.followingContainer = document.getElementById('following-container');
+    ui.goToSearchBtn = document.getElementById('go-to-search-btn');
+
+    ui.pageSearchForm = document.getElementById('page-search-form');
+    ui.pageSearchInput = document.getElementById('page-search-input');
+    ui.searchLeagueShortcuts = document.getElementById('search-league-shortcuts');
+    ui.searchStatus = document.getElementById('search-status');
+    ui.searchResults = document.getElementById('search-results');
+
+    ui.sidebarFollowingList = document.getElementById('sidebar-following-list');
+    ui.sidebarSuggestionsList = document.getElementById('sidebar-suggestions-list');
+    ui.sidebarManageBtn = document.getElementById('sidebar-manage-btn');
+
+    ui.matchDialog = document.getElementById('match-dialog');
+    ui.matchDialogLeague = document.getElementById('match-dialog-league');
+    ui.matchDialogTitle = document.getElementById('match-dialog-title');
+    ui.matchDialogBody = document.getElementById('match-dialog-body');
+
+    ui.teamDialog = document.getElementById('team-dialog');
+    ui.teamDialogLeague = document.getElementById('team-dialog-league');
+    ui.teamDialogTitle = document.getElementById('team-dialog-title');
+    ui.teamDialogBody = document.getElementById('team-dialog-body');
+
+    ui.settingsDialog = document.getElementById('settings-dialog');
+    ui.settingsDialogBody = document.getElementById('settings-dialog-body');
+
+    ui.toastRegion = document.getElementById('toast-region');
+
+    renderMastheadDate();
+    renderFollowingBadge();
+    renderAlertIndicator();
+    renderLeagueFilters();
+    renderSidebar();
+    bindEvents();
+    initPwaSupport();
+    loadMatches();
+    warmDirectoryAndSuggestions();
+    startLiveAutoRefresh();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
