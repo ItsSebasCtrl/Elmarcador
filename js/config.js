@@ -1,6 +1,61 @@
 (function () {
   'use strict';
 
+  // Compatibilidad garantizada para teléfonos con iOS 14/15 o navegadores Android anteriores a Chrome 110
+  if (!Array.prototype.toSorted) {
+    Object.defineProperty(Array.prototype, 'toSorted', {
+      value: function toSorted(compareFn) {
+        return Array.from(this).sort(compareFn);
+      },
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (!Array.prototype.toReversed) {
+    Object.defineProperty(Array.prototype, 'toReversed', {
+      value: function toReversed() {
+        return Array.from(this).reverse();
+      },
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (!Array.prototype.toSpliced) {
+    Object.defineProperty(Array.prototype, 'toSpliced', {
+      value: function toSpliced(start, deleteCount, ...items) {
+        const copy = Array.from(this);
+        if (arguments.length === 0) return copy;
+        if (arguments.length === 1) copy.splice(start);
+        else copy.splice(start, deleteCount, ...items);
+        return copy;
+      },
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (!Array.prototype.at) {
+    Object.defineProperty(Array.prototype, 'at', {
+      value: function at(n) {
+        const len = this.length;
+        const k = Math.trunc(n) || 0;
+        const idx = k < 0 ? len + k : k;
+        return idx < 0 || idx >= len ? undefined : this[idx];
+      },
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (!String.prototype.replaceAll) {
+    Object.defineProperty(String.prototype, 'replaceAll', {
+      value: function replaceAll(search, replacement) {
+        if (search instanceof RegExp) return this.replace(search, replacement);
+        return this.split(String(search)).join(String(replacement));
+      },
+      configurable: true,
+      writable: true,
+    });
+  }
+
   const App = (window.ElMarcador = window.ElMarcador || {});
 
   const LEAGUES = [

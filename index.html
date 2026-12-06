@@ -13,17 +13,18 @@
   <script>
     (function () {
       var meta = document.querySelector('meta[name="color-scheme"]');
+      var root = document.documentElement;
+      var theme = 'light';
       try {
         var saved = localStorage.getItem('elmarcador:color-scheme');
-        if (saved === 'dark' || saved === 'light' || saved === 'light dark') {
-          meta.content = saved;
-        } else {
-          // Tema editorial claro por defecto según preferencia del sitio, con opción a modo oscuro
-          meta.content = 'light';
+        if (saved === 'dark' || saved === 'light') {
+          theme = saved;
         }
       } catch (e) {
-        meta.content = 'light';
+        theme = 'light';
       }
+      if (meta) meta.content = theme;
+      root.dataset.theme = theme;
     })();
   </script>
   <title>El Marcador — Partidos del día, posiciones y tus equipos</title>

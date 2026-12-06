@@ -126,15 +126,19 @@
 
   // === Tema Claro / Oscuro ===
   function getEffectiveTheme() {
+    const attr = document.documentElement.dataset.theme;
+    if (attr === 'dark' || attr === 'light') return attr;
     const meta = document.querySelector('meta[name="color-scheme"]');
     const content = meta?.content || 'light';
     if (content === 'dark' || content === 'light') return content;
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }
 
   function applyTheme(scheme) {
+    const resolved = scheme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = resolved;
     const meta = document.querySelector('meta[name="color-scheme"]');
-    if (meta) meta.content = scheme;
+    if (meta) meta.content = resolved;
   }
 
   function toggleTheme() {

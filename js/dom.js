@@ -713,10 +713,27 @@
     }
 
     // Respaldo cuando ESPN no trae string de formación: agrupar por línea posicional
-    const defs = outfield.filter((i) => i.tier < 1.8).toSorted((a, b) => a.x - b.x).map((i) => i.player);
-    const mids = outfield.filter((i) => i.tier >= 1.8 && i.tier < 3.8).toSorted((a, b) => a.x - b.x).map((i) => i.player);
-    const fwds = outfield.filter((i) => i.tier >= 3.8).toSorted((a, b) => a.x - b.x).map((i) => i.player);
-    return [[gk.player], defs, mids, fwds].filter((r) => r.length > 0);
+    // y dividir mediocampo si hay >= 5 jugadores para evitar filas sobrepobladas en móvil
+    const defs = outfield.filter((i) => i.tier < 1.8).toSorted((a, b) => a.x - b.x);
+    const mids = outfield.filter((i) => i.tier >= 1.8 && i.tier < 3.8).toSorted((a, b) => a.x - b.x);
+    const fwds = outfield.filter((i) => i.tier >= 3.8).toSorted((a, b) => a.x - b.x);
+
+    const rawRows = [[gk.player]];
+    if (defs.length) rawRows.push(defs.map((i) => i.player));
+    if (mids.length >= 5) {
+      const dm = mids.filter((i) => i.tier < 2.8);
+      const am = mids.filter((i) => i.tier >= 2.8);
+      if (dm.length > 0 && am.length > 0) {
+        rawRows.push(dm.map((i) => i.player), am.map((i) => i.player));
+      } else {
+        const half = Math.ceil(mids.length / 2);
+        rawRows.push(mids.slice(0, half).map((i) => i.player), mids.slice(half).map((i) => i.player));
+      }
+    } else if (mids.length) {
+      rawRows.push(mids.map((i) => i.player));
+    }
+    if (fwds.length) rawRows.push(fwds.map((i) => i.player));
+    return rawRows.filter((r) => r.length > 0);
   }
 
   function createPitchMarkingsSvg() {
@@ -772,6 +789,25 @@
     });
   }
 
+  function formatPitchName(player) {
+    const raw = String(player?.shortName || player?.name || 'Jugador').trim();
+    if (!raw) return 'Jugador';
+    // Si viene con inicial tipo "K. Mbappé", "F. de Jong", "V. van Dijk" -> mostrar apellido limpio
+    const initialStripped = raw.replace(/^[A-ZÁÉÍÓÚÑ]\.\s+/i, '').trim();
+    if (initialStripped.length <= 13) return initialStripped;
+
+    const parts = initialStripped.split(/\s+/).filter(Boolean);
+    if (parts.length <= 1) return initialStripped;
+
+    const connectors = new Set(['de', 'del', 'da', 'do', 'dos', 'das', 'di', 'van', 'von', 'la', 'le', 'el', 'san', 'st', 'st.']);
+    const last = parts[parts.length - 1];
+    const prev = parts[parts.length - 2];
+    if (prev && (connectors.has(prev.toLowerCase()) || /^jr\.?$/i.test(last))) {
+      return `${prev} ${last}`;
+    }
+    return last;
+  }
+
   function createPitchPlayerToken(player, kit, isGk, teamSide, isSelected) {
     const pips = [];
     if (player.goalMins?.length) {
@@ -815,7 +851,7 @@
       ...pips,
     );
 
-    const compactLabel = player.shortName || player.name;
+    const compactLabel = formatPitchName(player);
     const ratingNode = createRatingPill(player.rating, player.isMvp, 'pitch-rating');
 
     return el(
@@ -965,44 +1001,34 @@
     const homeRows = buildFormationRows(homeLineup);
     const awayRows = buildFormationRows(awayLineup).toReversed();
 
+    const buildRowEl = (row, side, kit, isGkRow) =>
+      el(
+        'div',
+        {
+          className: `pitch-row${row.length >= 4 ? ' is-grid-row' : ''}${row.length >= 5 ? ' is-dense-row' : ''}`,
+          style: row.length >= 4 ? { '--row-cols': String(row.length) } : undefined,
+        },
+        ...row.map((p) =>
+          createPitchPlayerToken(
+            p,
+            kit,
+            isGkRow,
+            side,
+            selectedPlayerKey === `${side}:${p.id || p.jersey}`,
+          ),
+        ),
+      );
+
     const homeHalf = el(
       'div',
       { className: 'pitch-half is-home', ariaLabel: `Alineación de ${homeLineup.teamName}` },
-      ...homeRows.map((row, rIdx) =>
-        el(
-          'div',
-          { className: 'pitch-row' },
-          ...row.map((p) =>
-            createPitchPlayerToken(
-              p,
-              kits.home,
-              rIdx === 0,
-              homeLineup.side,
-              selectedPlayerKey === `${homeLineup.side}:${p.id || p.jersey}`,
-            ),
-          ),
-        ),
-      ),
+      ...homeRows.map((row, rIdx) => buildRowEl(row, homeLineup.side, kits.home, rIdx === 0)),
     );
 
     const awayHalf = el(
       'div',
       { className: 'pitch-half is-away', ariaLabel: `Alineación de ${awayLineup.teamName}` },
-      ...awayRows.map((row, rIdx) =>
-        el(
-          'div',
-          { className: 'pitch-row' },
-          ...row.map((p) =>
-            createPitchPlayerToken(
-              p,
-              kits.away,
-              rIdx === awayRows.length - 1,
-              awayLineup.side,
-              selectedPlayerKey === `${awayLineup.side}:${p.id || p.jersey}`,
-            ),
-          ),
-        ),
-      ),
+      ...awayRows.map((row, rIdx) => buildRowEl(row, awayLineup.side, kits.away, rIdx === awayRows.length - 1)),
     );
 
     const field = el('div', { className: 'pitch-field' }, createPitchMarkingsSvg(), homeHalf, awayHalf);
@@ -1368,7 +1394,7 @@
           { className: 'lineup-toolbar' },
           el('p', {
             className: 'pitch-legend',
-            text: 'Toca cualquier jugador para ver sus estadísticas del partido.',
+            text: 'Toca un jugador para ver sus estadísticas.',
           }),
           el(
             'div',

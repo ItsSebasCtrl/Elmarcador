@@ -1,4 +1,4 @@
-const CACHE_NAME = 'elmarcador-shell-v16';
+const CACHE_NAME = 'elmarcador-shell-v19';
 const SHELL_ASSETS = [
   './',
   './index.html',

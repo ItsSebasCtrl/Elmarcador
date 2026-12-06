@@ -380,6 +380,13 @@
       );
     }
 
+    const ua = navigator.userAgent || '';
+    if (/FBAN|FBAV|Instagram|WhatsApp|Line|MicroMessenger|WebView|; wv\)/i.test(ua)) {
+      throw new Error(
+        'Google bloquea el inicio de sesión dentro de navegadores integrados (WhatsApp/Instagram). Abre este enlace en Chrome o Safari para iniciar sesión.',
+      );
+    }
+
     setStatus('connecting');
     pendingExplicitSignIn = true;
     const ctx = await ensureFirebase();
