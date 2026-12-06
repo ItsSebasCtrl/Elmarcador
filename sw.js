@@ -1,4 +1,4 @@
-const CACHE_NAME = 'elmarcador-shell-v11';
+const CACHE_NAME = 'elmarcador-shell-v13';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -58,10 +58,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navegación principal: red primero con respaldo a index.html en caché
+  // Navegación principal: red primero (sin caché HTTP vieja) con respaldo offline a index.html
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-cache' })
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
@@ -74,20 +74,36 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Recursos estáticos propios: caché primero con actualización en segundo plano
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
+  // Íconos estáticos: caché primero con actualización en segundo plano
+  if (url.pathname.includes('/icons/')) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((response) => {
+            if (response.ok) {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+          .catch(() => cached);
+        return cached || networkFetch;
+      }),
+    );
+    return;
+  }
 
-      return cached || networkFetch;
-    }),
+  // Archivos de la app (HTML, CSS, JS, manifest): red primero siempre que haya internet
+  // así cada apertura o recarga trae de inmediato la versión más reciente
+  event.respondWith(
+    fetch(request, { cache: 'no-cache' })
+      .then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(request)),
   );
 });

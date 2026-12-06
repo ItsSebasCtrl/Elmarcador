@@ -1247,18 +1247,109 @@
     }
   }
 
+  function renderAuthButton() {
+    if (!ui.authBtn) return;
+    const user = state.cloudUser;
+    ui.authBtn.disabled = state.cloudBusy;
+
+    if (user) {
+      ui.authBtn.classList.add('is-signed-in');
+      const firstName = (user.displayName || user.email || 'Cuenta').trim().split(/\s+/)[0];
+      const initial = firstName.slice(0, 1).toUpperCase();
+      ui.authBtn.setAttribute('aria-label', `Mi cuenta (${user.email || firstName})`);
+
+      const fallbackAvatar = () =>
+        App.dom.el('span', { className: 'auth-avatar-fallback', text: initial, 'aria-hidden': 'true' });
+
+      let avatarNode;
+      if (user.photoURL && /^https?:\/\//i.test(user.photoURL)) {
+        const img = App.dom.el('img', {
+          className: 'auth-avatar',
+          src: user.photoURL,
+          alt: '',
+          width: 22,
+          height: 22,
+          loading: 'lazy',
+          decoding: 'async',
+          referrerPolicy: 'no-referrer',
+        });
+        img.addEventListener('error', () => img.replaceWith(fallbackAvatar()));
+        avatarNode = img;
+      } else {
+        avatarNode = fallbackAvatar();
+      }
+
+      ui.authBtn.replaceChildren(
+        App.dom.el(
+          'span',
+          { className: 'auth-avatar-wrap' },
+          avatarNode,
+          App.dom.el('span', { className: `auth-status-dot is-${state.cloudStatus}`, 'aria-hidden': 'true' }),
+        ),
+        App.dom.el('span', { className: 'auth-name', text: firstName }),
+      );
+    } else {
+      ui.authBtn.classList.remove('is-signed-in');
+      ui.authBtn.setAttribute('aria-label', 'Iniciar sesión con Google para sincronizar tus favoritos');
+      ui.authBtn.replaceChildren(
+        App.dom.createGoogleIconSvg(),
+        App.dom.el('span', { className: 'auth-btn-label', text: state.cloudBusy ? 'Entrando…' : 'Entrar' }),
+      );
+    }
+  }
+
+  function renderAccountDialog() {
+    if (!ui.accountDialogBody) return;
+    ui.accountDialogBody.replaceChildren(
+      App.dom.createAccountDialogBody({
+        user: state.cloudUser,
+        status: state.cloudStatus,
+        busy: state.cloudBusy,
+        supported: App.cloud ? App.cloud.isSupportedEnvironment() : false,
+        teamsCount: state.followedTeams.length,
+        favLeaguesCount: state.favoriteLeagues.length,
+      }),
+    );
+  }
+
+  function openAccountModal() {
+    renderAccountDialog();
+    ui.accountDialog.showModal();
+  }
+
+  async function triggerGoogleSignIn() {
+    if (state.cloudBusy) return;
+    if (!App.cloud?.isSupportedEnvironment()) {
+      openAccountModal();
+      return;
+    }
+
+    state.cloudBusy = true;
+    renderAuthButton();
+    if (ui.accountDialog.open) renderAccountDialog();
+
+    try {
+      const res = await App.cloud.signInWithGoogle();
+      state.cloudBusy = false;
+      renderAuthButton();
+      if (ui.accountDialog.open) renderAccountDialog();
+      if (res?.signedIn) {
+        showToast('Sesión iniciada con Google · Sincronización activa', { isGoalAlert: true, duration: 4200 });
+      }
+    } catch (err) {
+      state.cloudBusy = false;
+      renderAuthButton();
+      if (ui.accountDialog.open) renderAccountDialog();
+      showToast(err?.message || 'No se pudo iniciar sesión con Google.', { duration: 5200 });
+    }
+  }
+
   function renderSettingsDialog() {
     ui.settingsDialogBody.replaceChildren(
       App.dom.createSettingsDialogBody(
         state.preferences,
         getNotificationSupportInfo(),
         getFavoriteLeagueSet(),
-        {
-          user: state.cloudUser,
-          status: state.cloudStatus,
-          busy: state.cloudBusy,
-          supported: App.cloud ? App.cloud.isSupportedEnvironment() : false,
-        },
       ),
     );
   }
@@ -1287,6 +1378,9 @@
     if (ui.settingsDialog.open) {
       renderSettingsDialog();
     }
+    if (ui.accountDialog.open) {
+      renderAccountDialog();
+    }
 
     App.cloud?.schedulePush();
 
@@ -1311,6 +1405,9 @@
     }
     if (ui.settingsDialog.open) {
       renderSettingsDialog();
+    }
+    if (ui.accountDialog.open) {
+      renderAccountDialog();
     }
     if (reloadFeed && (state.activeView === 'today' || state.activeView === 'results')) {
       loadMatches();
@@ -1350,6 +1447,7 @@
     }
 
     App.cloud?.schedulePush();
+    if (ui.accountDialog.open) renderAccountDialog();
     showToast(result.followed ? `Siguiendo a ${team.name}` : `Dejaste de seguir a ${team.name}`);
   }
 
@@ -1448,43 +1546,35 @@
         loadStandings();
         break;
       case 'cloud-signin-google': {
-        state.cloudBusy = true;
-        renderSettingsDialog();
-        try {
-          const res = await App.cloud.signInWithGoogle();
-          state.cloudBusy = false;
-          renderSettingsDialog();
-          if (res?.signedIn) {
-            showToast('Sesión iniciada con Google · Sincronización activa', { isGoalAlert: true, duration: 4200 });
-          }
-        } catch (err) {
-          state.cloudBusy = false;
-          renderSettingsDialog();
-          showToast(err?.message || 'No se pudo iniciar sesión con Google.', { duration: 5200 });
-        }
+        await triggerGoogleSignIn();
         break;
       }
       case 'cloud-sync-now': {
         state.cloudBusy = true;
-        renderSettingsDialog();
+        renderAuthButton();
+        if (ui.accountDialog.open) renderAccountDialog();
         try {
           const ok = await App.cloud.pushNow({ force: true });
           showToast(ok ? 'Perfil sincronizado con tu cuenta Google' : 'No se pudo sincronizar ahora');
         } finally {
           state.cloudBusy = false;
-          renderSettingsDialog();
+          renderAuthButton();
+          if (ui.accountDialog.open) renderAccountDialog();
         }
         break;
       }
       case 'cloud-signout-google': {
         state.cloudBusy = true;
-        renderSettingsDialog();
+        renderAuthButton();
+        if (ui.accountDialog.open) renderAccountDialog();
         try {
           await App.cloud.signOutGoogle();
+          if (ui.accountDialog.open) closeTopLayer(ui.accountDialog);
           showToast('Sesión cerrada (tus favoritos locales se conservan)');
         } finally {
           state.cloudBusy = false;
-          renderSettingsDialog();
+          renderAuthButton();
+          if (ui.accountDialog.open) renderAccountDialog();
         }
         break;
       }
@@ -1704,6 +1794,9 @@
     ui.installDialog.showModal();
   }
 
+  let swRegistration = null;
+  let lastHiddenAt = 0;
+
   function initPwaSupport() {
     const isHttpApp =
       window.location.protocol === 'https:' ||
@@ -1713,9 +1806,24 @@
     const platform = detectPlatformInfo();
 
     if (isHttpApp && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
-        // Silencioso si el navegador restringe el registro
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloadingForSw = false;
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || reloadingForSw) return;
+        reloadingForSw = true;
+        window.location.reload();
       });
+
+      navigator.serviceWorker
+        .register('./sw.js', { scope: './', updateViaCache: 'none' })
+        .then((reg) => {
+          swRegistration = reg;
+          reg.update().catch(() => {});
+        })
+        .catch(() => {
+          // Silencioso si el navegador restringe el registro
+        });
     }
 
     // Mostrar siempre el botón "Instalar app" cuando se visita en web (GitHub Pages / Netlify) y aún no está instalada
@@ -1751,6 +1859,72 @@
     });
   }
 
+  async function reloadEntireApp() {
+    ui.refreshBtn.classList.add('is-spinning');
+    ui.refreshBtn.disabled = true;
+
+    // Limpiar caché de datos deportivos para que al volver a cargar traiga todo 100% fresco
+    App.storage.clearApiCache();
+    state.scheduleCache.clear();
+
+    // Si hay internet, limpiar caché viejo de la PWA y buscar versión nueva antes de recargar
+    if (navigator.onLine !== false) {
+      const tasks = [];
+      if ('caches' in window) {
+        tasks.push(
+          caches
+            .keys()
+            .then((keys) =>
+              Promise.all(
+                keys.filter((k) => k.startsWith('elmarcador-')).map((k) => caches.delete(k)),
+              ),
+            )
+            .catch(() => {}),
+        );
+      }
+      if (swRegistration) {
+        tasks.push(swRegistration.update().catch(() => {}));
+      }
+      if (tasks.length > 0) {
+        await Promise.race([
+          Promise.allSettled(tasks),
+          new Promise((resolve) => setTimeout(resolve, 1200)),
+        ]);
+      }
+    }
+
+    window.location.reload();
+  }
+
+  async function refreshAllOnAppResume() {
+    App.storage.clearApiCache();
+    state.scheduleCache.clear();
+
+    // Actualizar fecha por si la app quedó abierta de un día para otro
+    renderMastheadDate();
+    if (state.activeView === 'today' && !state.recentRangeMode) {
+      state.selectedDate = App.config.getTodayKey();
+    }
+
+    if (swRegistration && navigator.onLine !== false) {
+      swRegistration.update().catch(() => {});
+    }
+
+    if (state.activeView === 'today' || state.activeView === 'results') {
+      await loadMatches({ forceRefresh: true, checkAlerts: true });
+    } else if (state.activeView === 'standings') {
+      await loadStandings({ forceRefresh: true });
+    } else if (state.activeView === 'following') {
+      await ensureFollowedSchedulesLoaded();
+    } else if (state.activeView === 'search' && state.searchQuery) {
+      await executeTeamSearch(state.searchQuery);
+    }
+
+    if (ui.matchDialog.open && state.activeMatchDialog?.match?.id) {
+      openMatchModal(state.activeMatchDialog.match.id);
+    }
+  }
+
   function bindEvents() {
     document.body.addEventListener('click', handleDelegatedAction);
     ui.settingsDialog.addEventListener('change', handleSettingsChange);
@@ -1765,24 +1939,31 @@
 
     ui.themeToggle.addEventListener('click', toggleTheme);
     ui.settingsBtn.addEventListener('click', openSettingsModal);
+    ui.authBtn.addEventListener('click', () => {
+      if (state.cloudUser) {
+        openAccountModal();
+      } else {
+        triggerGoogleSignIn();
+      }
+    });
 
-    ui.refreshBtn.addEventListener('click', async () => {
-      ui.refreshBtn.classList.add('is-spinning');
-      App.storage.clearApiCache();
-      state.scheduleCache.clear();
-      try {
-        if (state.activeView === 'today' || state.activeView === 'results') {
-          await loadMatches({ forceRefresh: true, checkAlerts: true });
-        } else if (state.activeView === 'standings') {
-          await loadStandings({ forceRefresh: true });
-        } else if (state.activeView === 'following') {
-          await ensureFollowedSchedulesLoaded();
-        } else if (state.activeView === 'search' && state.searchQuery) {
-          await executeTeamSearch(state.searchQuery);
-        }
-        showToast('Marcadores actualizados');
-      } finally {
-        ui.refreshBtn.classList.remove('is-spinning');
+    ui.refreshBtn.addEventListener('click', reloadEntireApp);
+
+    // Al volver a abrir la app desde segundo plano (móvil/PWA) o caché del navegador, recargar todo fresco
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        lastHiddenAt = Date.now();
+        return;
+      }
+      if (document.visibilityState === 'visible' && lastHiddenAt > 0 && Date.now() - lastHiddenAt >= 10000) {
+        lastHiddenAt = 0;
+        refreshAllOnAppResume();
+      }
+    });
+
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) {
+        refreshAllOnAppResume();
       }
     });
 
@@ -1888,6 +2069,7 @@
       state.activeTeamDialog = null;
     });
     setupDialog(ui.settingsDialog);
+    setupDialog(ui.accountDialog);
     setupDialog(ui.installDialog);
   }
 
@@ -1896,6 +2078,7 @@
     ui.userTimezone = document.getElementById('user-timezone');
     ui.liveSummary = document.getElementById('live-summary');
     ui.installAppBtn = document.getElementById('install-app-btn');
+    ui.authBtn = document.getElementById('auth-btn');
     ui.settingsBtn = document.getElementById('settings-btn');
     ui.alertsActiveDot = document.getElementById('alerts-active-dot');
     ui.refreshBtn = document.getElementById('refresh-btn');
@@ -1954,6 +2137,9 @@
     ui.settingsDialog = document.getElementById('settings-dialog');
     ui.settingsDialogBody = document.getElementById('settings-dialog-body');
 
+    ui.accountDialog = document.getElementById('account-dialog');
+    ui.accountDialogBody = document.getElementById('account-dialog-body');
+
     ui.installDialog = document.getElementById('install-dialog');
     ui.installDialogBody = document.getElementById('install-dialog-body');
 
@@ -1962,6 +2148,7 @@
     renderMastheadDate();
     renderFollowingBadge();
     renderAlertIndicator();
+    renderAuthButton();
     renderLeagueFilters();
     renderSidebar();
     bindEvents();
@@ -1969,24 +2156,30 @@
     App.cloud?.initCloudSync({
       onAuthChange: (nextUser) => {
         state.cloudUser = nextUser;
-        if (ui.settingsDialog.open) renderSettingsDialog();
+        renderAuthButton();
+        if (ui.accountDialog.open) renderAccountDialog();
       },
       onRemoteChange: (summary) => {
         refreshAfterProfileImport(
           summary,
           summary.initial ? 'Perfil cargado desde tu cuenta Google' : 'Actualizado desde tu otro dispositivo',
         );
+        if (ui.accountDialog.open) renderAccountDialog();
       },
       onStatusChange: (nextStatus) => {
         state.cloudStatus = nextStatus;
-        if (ui.settingsDialog.open) renderSettingsDialog();
+        renderAuthButton();
+        if (ui.accountDialog.open) renderAccountDialog();
       },
       onError: (message) => {
         showToast(message, { duration: 5200 });
-        if (ui.settingsDialog.open) renderSettingsDialog();
+        renderAuthButton();
+        if (ui.accountDialog.open) renderAccountDialog();
       },
     });
-    loadMatches();
+    // Cada apertura limpia la caché local de partidos para arrancar siempre con datos frescos
+    App.storage.clearApiCache();
+    loadMatches({ forceRefresh: true });
     warmDirectoryAndSuggestions();
     startLiveAutoRefresh();
   }

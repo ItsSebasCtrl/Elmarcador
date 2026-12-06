@@ -2098,12 +2098,17 @@
     return img;
   }
 
-  function createSettingsDialogBody(prefs, notifInfo, favoriteLeagueSet = new Set(), cloudInfo = {}) {
+  function createAccountDialogBody(cloudInfo = {}) {
     const frag = document.createDocumentFragment();
-    const enabledSet = new Set(prefs.enabledLeagues);
+    const {
+      user = null,
+      status = 'idle',
+      busy = false,
+      supported = false,
+      teamsCount = 0,
+      favLeaguesCount = 0,
+    } = cloudInfo;
 
-    // 1. Cuenta Google y sincronización automática PC ↔ Celular
-    const { user = null, status = 'idle', busy = false, supported = false } = cloudInfo;
     let syncBodyNodes;
 
     if (user) {
@@ -2138,10 +2143,16 @@
             el('span', { text: statusText }),
           ),
         ),
+        el(
+          'div',
+          { className: 'sync-summary-chips' },
+          el('span', { className: 'sync-chip', text: `${teamsCount} equipo${teamsCount === 1 ? '' : 's'} seguido${teamsCount === 1 ? '' : 's'}` }),
+          el('span', { className: 'sync-chip', text: `${favLeaguesCount} liga${favLeaguesCount === 1 ? '' : 's'} favorita${favLeaguesCount === 1 ? '' : 's'}` }),
+        ),
         el('p', {
           className: 'sidebar-hint',
           style: { 'margin-block-end': '0' },
-          text: 'Tus equipos seguidos, ligas favoritas y preferencias se sincronizan automáticamente en tu PC y celular al iniciar sesión con esta cuenta.',
+          text: 'Tus equipos seguidos, ligas favoritas y preferencias se sincronizan automáticamente en cualquier dispositivo donde inicies sesión con esta cuenta.',
         }),
         el(
           'div',
@@ -2201,16 +2212,15 @@
       ].filter(Boolean);
     }
 
-    frag.appendChild(
-      el(
-        'section',
-        { className: 'settings-section' },
-        el('h3', { className: 'detail-heading', text: 'Cuenta Google y sincronización' }),
-        el('div', { className: 'sync-box' }, ...syncBodyNodes),
-      ),
-    );
+    frag.appendChild(el('div', { className: 'sync-box' }, ...syncBodyNodes));
+    return frag;
+  }
 
-    // 2. Alertas de gol y partido
+  function createSettingsDialogBody(prefs, notifInfo, favoriteLeagueSet = new Set()) {
+    const frag = document.createDocumentFragment();
+    const enabledSet = new Set(prefs.enabledLeagues);
+
+    // 1. Alertas de gol y partido
     const alertsCheck = el('input', {
       type: 'checkbox',
       id: 'pref-alerts-enabled',
@@ -2466,6 +2476,7 @@
   App.dom = {
     el,
     createStarSvg,
+    createGoogleIconSvg,
     createCrest,
     createSkeletonFeed,
     createLeagueGroup,
@@ -2478,6 +2489,7 @@
     createStandingsView,
     createUpcomingRoundsView,
     createLeadersView,
+    createAccountDialogBody,
     createSettingsDialogBody,
     createInstallDialogBody,
     createEmptyState,
