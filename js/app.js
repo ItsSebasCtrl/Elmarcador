@@ -1337,17 +1337,42 @@
     }, 60 * 1000);
   }
 
-  // === Registro seguro de PWA (solo en HTTPS / localhost, nunca rompe file://) ===
+  // === Registro seguro de PWA + botón de instalación visible en móvil/HTTPS ===
+  function detectPlatformInfo() {
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua);
+    const isInAppBrowser = /FBAN|FBAV|Instagram|WhatsApp|Line|Twitter|MicroMessenger/i.test(ua);
+    const isStandalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true;
+    return { isIOS, isAndroid, isInAppBrowser, isStandalone };
+  }
+
+  function openInstallModal() {
+    ui.installDialogBody.replaceChildren(
+      App.dom.createInstallDialogBody(detectPlatformInfo()),
+    );
+    ui.installDialog.showModal();
+  }
+
   function initPwaSupport() {
     const isHttpApp =
       window.location.protocol === 'https:' ||
       window.location.hostname === 'localhost' ||
       window.location.hostname === '127.0.0.1';
 
+    const platform = detectPlatformInfo();
+
     if (isHttpApp && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
         // Silencioso si el navegador restringe el registro
       });
+    }
+
+    // Mostrar siempre el botón "Instalar app" cuando se visita en web (GitHub Pages / Netlify) y aún no está instalada
+    if (isHttpApp && !platform.isStandalone) {
+      ui.installAppBtn.hidden = false;
     }
 
     window.addEventListener('beforeinstallprompt', (event) => {
@@ -1359,17 +1384,22 @@
     window.addEventListener('appinstalled', () => {
       state.deferredInstallPrompt = null;
       ui.installAppBtn.hidden = true;
+      if (ui.installDialog.open) ui.installDialog.close();
       showToast('El Marcador instalada como app');
     });
 
     ui.installAppBtn.addEventListener('click', async () => {
-      if (!state.deferredInstallPrompt) return;
-      state.deferredInstallPrompt.prompt();
-      const choice = await state.deferredInstallPrompt.userChoice;
-      if (choice?.outcome === 'accepted') {
-        ui.installAppBtn.hidden = true;
+      if (state.deferredInstallPrompt) {
+        state.deferredInstallPrompt.prompt();
+        const choice = await state.deferredInstallPrompt.userChoice;
+        if (choice?.outcome === 'accepted') {
+          ui.installAppBtn.hidden = true;
+        }
+        state.deferredInstallPrompt = null;
+        return;
       }
-      state.deferredInstallPrompt = null;
+      // Si el navegador no soporta beforeinstallprompt (ej. iOS Safari o in-app browser), mostrar guía directa para su dispositivo
+      openInstallModal();
     });
   }
 
@@ -1502,6 +1532,7 @@
       state.activeTeamDialog = null;
     });
     setupDialog(ui.settingsDialog);
+    setupDialog(ui.installDialog);
   }
 
   function init() {
@@ -1564,6 +1595,9 @@
 
     ui.settingsDialog = document.getElementById('settings-dialog');
     ui.settingsDialogBody = document.getElementById('settings-dialog-body');
+
+    ui.installDialog = document.getElementById('install-dialog');
+    ui.installDialogBody = document.getElementById('install-dialog-body');
 
     ui.toastRegion = document.getElementById('toast-region');
 

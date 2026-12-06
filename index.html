@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="El Marcador: tu edición diaria personal de fútbol con partidos de hoy, resultados pasados, tablas de posiciones, alineaciones, seguimiento de equipos y buscador global.">
   <meta name="theme-color" content="#14532d">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="El Marcador">
   <meta name="color-scheme" content="light dark">
   <script>
     (function () {
@@ -46,7 +50,7 @@
         <div class="masthead-actions">
           <span class="live-summary" id="live-summary" aria-live="polite"></span>
           <button type="button" class="icon-btn install-btn" id="install-app-btn" hidden>
-            <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
@@ -54,7 +58,7 @@
             <span class="btn-label">Instalar app</span>
           </button>
           <button type="button" class="icon-btn" id="settings-btn" aria-label="Personalizar ligas y alertas">
-            <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="4" y1="21" x2="4" y2="14"/>
               <line x1="4" y1="10" x2="4" y2="3"/>
               <line x1="12" y1="21" x2="12" y2="12"/>
@@ -69,7 +73,7 @@
             <span class="alert-dot" id="alerts-active-dot" hidden aria-hidden="true"></span>
           </button>
           <button type="button" class="icon-btn" id="refresh-btn" aria-label="Actualizar marcadores ahora">
-            <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
               <polyline points="21 3 21 9 15 9"/>
             </svg>
@@ -77,13 +81,13 @@
           </button>
           <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Cambiar tema de color">
             <span class="theme-option theme-to-dark">
-              <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
               </svg>
               <span class="btn-label">Oscuro</span>
             </span>
             <span class="theme-option theme-to-light">
-              <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="5"/>
                 <line x1="12" y1="1" x2="12" y2="3"/>
                 <line x1="12" y1="21" x2="12" y2="23"/>
@@ -105,10 +109,10 @@
       <div class="brand">
         <a href="#hoy" class="brand-link" id="brand-home">
           <span class="brand-mark" aria-hidden="true">
-            <svg width="24" height="24" viewBox="0 0 32 32" fill="none">
+            <svg width="36" height="36" viewBox="0 0 32 32" fill="none">
               <rect width="32" height="32" rx="6" fill="currentColor"/>
-              <circle cx="16" cy="16" r="9.5" stroke="var(--bg-surface)" stroke-width="2"/>
-              <polygon points="16,10.2 21.2,14 19.2,20 12.8,20 10.8,14" fill="var(--bg-surface)"/>
+              <circle cx="16" cy="16" r="10.2" stroke="var(--bg-surface)" stroke-width="2.2"/>
+              <polygon points="16,9.8 21.8,14 19.6,20.6 12.4,20.6 10.2,14" fill="var(--bg-surface)"/>
             </svg>
           </span>
           <span class="brand-text">
@@ -121,7 +125,7 @@
       <search class="quick-search" aria-label="Buscar equipos de fútbol">
         <form id="header-search-form" class="search-form" role="search">
           <label for="header-search-input" class="visually-hidden">Buscar equipo de fútbol</label>
-          <svg class="search-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="8"/>
             <line x1="21" y1="21" x2="16.65" y2="16.65"/>
           </svg>
@@ -183,14 +187,14 @@
           </div>
           <div class="date-controls" aria-label="Selector de fecha">
             <button type="button" class="date-step-btn" id="date-prev-btn" aria-label="Día anterior">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <polyline points="15 18 9 12 15 6"/>
               </svg>
             </button>
             <label for="match-date-input" class="visually-hidden">Elegir fecha</label>
             <input type="date" id="match-date-input" class="date-input">
             <button type="button" class="date-step-btn" id="date-next-btn" aria-label="Día siguiente">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <polyline points="9 18 15 12 9 6"/>
               </svg>
             </button>
@@ -359,6 +363,25 @@
         </button>
       </div>
       <div id="settings-dialog-body" class="dialog-body"></div>
+    </div>
+  </dialog>
+
+  <!-- Modal nativo de instalación como app móvil -->
+  <dialog id="install-dialog" class="editorial-dialog" closedby="any" aria-labelledby="install-dialog-title">
+    <div class="dialog-frame">
+      <div class="dialog-header">
+        <div>
+          <p class="dialog-kicker">App móvil (PWA)</p>
+          <h2 id="install-dialog-title" class="dialog-title">Instalar El Marcador en tu teléfono</h2>
+        </div>
+        <button type="button" class="dialog-close-btn" data-dialog-close aria-label="Cerrar instrucciones de instalación">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <div id="install-dialog-body" class="dialog-body"></div>
     </div>
   </dialog>
 

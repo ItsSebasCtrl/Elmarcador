@@ -1,4 +1,4 @@
-const CACHE_NAME = 'elmarcador-shell-v2';
+const CACHE_NAME = 'elmarcador-shell-v3';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -16,7 +16,18 @@ const SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)),
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(
+        SHELL_ASSETS.map(async (asset) => {
+          try {
+            const res = await fetch(asset, { cache: 'no-cache' });
+            if (res.ok) await cache.put(asset, res);
+          } catch {
+            // No bloquear la instalación del SW si un recurso puntual falla
+          }
+        }),
+      ),
+    ),
   );
   self.skipWaiting();
 });
@@ -46,7 +57,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Archivos locales de la app: caché primero con actualización en segundo plano
+  // Navegación principal: red primero con respaldo a index.html en caché
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match('./index.html') || caches.match('./')),
+    );
+    return;
+  }
+
+  // Recursos estáticos propios: caché primero con actualización en segundo plano
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)

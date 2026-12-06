@@ -46,8 +46,8 @@
 
   function createStarSvg(filled) {
     const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('width', '16');
-    svg.setAttribute('height', '16');
+    svg.setAttribute('width', '20');
+    svg.setAttribute('height', '20');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('fill', filled ? 'currentColor' : 'none');
     svg.setAttribute('stroke', 'currentColor');
@@ -1432,6 +1432,69 @@
     return frag;
   }
 
+  function createInstallDialogBody(platformInfo) {
+    const frag = document.createDocumentFragment();
+    const { isIOS, isAndroid, isInAppBrowser } = platformInfo;
+
+    if (isInAppBrowser) {
+      frag.appendChild(
+        el('p', {
+          text: 'Parece que abriste la página dentro de otra app (WhatsApp, Instagram, etc.). Primero ábrela en tu navegador principal (Chrome o Safari) para poder instalarla.',
+        }),
+      );
+    }
+
+    if (isIOS) {
+      frag.appendChild(
+        el('p', {
+          text: 'En iPhone y iPad (Safari), la instalación se hace desde el botón Compartir:',
+        }),
+      );
+      frag.appendChild(
+        el(
+          'ol',
+          { className: 'install-steps' },
+          el('li', { text: 'Asegúrate de abrir este enlace en Safari.' }),
+          el('li', { text: 'Toca el botón Compartir (el cuadrado con la flecha hacia arriba) en la barra inferior.' }),
+          el('li', { text: 'Desliza hacia abajo y elige "Agregar a pantalla de inicio".' }),
+          el('li', { text: 'Pulsa "Agregar" arriba a la derecha. ¡Listo! Se abrirá como una app propia.' }),
+        ),
+      );
+    } else if (isAndroid) {
+      frag.appendChild(
+        el('p', {
+          text: 'En Android (Chrome, Edge o Samsung Internet) puedes instalarla directo en tu pantalla principal:',
+        }),
+      );
+      frag.appendChild(
+        el(
+          'ol',
+          { className: 'install-steps' },
+          el('li', { text: 'Abre el menú del navegador (los tres puntos ⋮ arriba a la derecha).' }),
+          el('li', { text: 'Toca "Instalar aplicación" o "Agregar a la pantalla principal".' }),
+          el('li', { text: 'Confirma en "Instalar" y aparecerá el ícono verde de El Marcador entre tus apps.' }),
+        ),
+      );
+    } else {
+      frag.appendChild(
+        el('p', {
+          text: 'Puedes instalar El Marcador como app de escritorio o en tu teléfono:',
+        }),
+      );
+      frag.appendChild(
+        el(
+          'ol',
+          { className: 'install-steps' },
+          el('li', { text: 'En Chrome o Edge de escritorio: haz clic en el ícono de instalar dentro de la barra de direcciones (a la derecha de la URL).' }),
+          el('li', { text: 'En Android: abre este enlace en Chrome → menú ⋮ → "Instalar aplicación".' }),
+          el('li', { text: 'En iPhone/iPad: abre este enlace en Safari → botón Compartir → "Agregar a pantalla de inicio".' }),
+        ),
+      );
+    }
+
+    return frag;
+  }
+
   App.dom = {
     el,
     createStarSvg,
@@ -1445,6 +1508,7 @@
     createTeamDialogBody,
     createStandingsView,
     createSettingsDialogBody,
+    createInstallDialogBody,
     createEmptyState,
     createNoticeBanner,
   };
