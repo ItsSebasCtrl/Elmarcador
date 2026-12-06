@@ -417,7 +417,9 @@
 
     const mapEvent = (ev) => {
       const typeText = String(ev?.type?.text || ev?.type?.type || ev?.type?.name || '').toLowerCase();
-      const isGoal = Boolean(ev?.scoringPlay) || typeText.includes('goal');
+      const isGoal =
+        Boolean(ev?.scoringPlay) ||
+        (ev?.scoringPlay === undefined && (typeText === 'goal' || typeText === 'own goal' || typeText === 'penalty - scored'));
       const isYellow = Boolean(ev?.yellowCard) || typeText.includes('yellow');
       const isRed = Boolean(ev?.redCard) || typeText.includes('red');
       if (!isGoal && !isYellow && !isRed) return null;
@@ -428,6 +430,8 @@
         ev?.shortText ||
         ev?.text ||
         '';
+
+      const assister = isGoal ? ev?.participants?.[1]?.athlete?.displayName || '' : '';
 
       const minute = ev?.clock?.displayValue || '';
       const teamId = String(ev?.team?.id || '');
@@ -441,9 +445,9 @@
 
       let kind = 'goal';
       let label = 'Gol';
-      if (ev?.ownGoal || typeText.includes('own goal')) {
+      if (ev?.ownGoal || typeText.includes('own goal') || typeText.includes('en propia')) {
         label = 'Autogol';
-      } else if (ev?.penaltyKick || typeText.includes('penalty')) {
+      } else if (ev?.penaltyKick || typeText.includes('penalty') || typeText.includes('penal')) {
         label = 'Gol (pen.)';
       }
       if (isYellow) {
@@ -455,7 +459,7 @@
         label = 'Tarjeta roja';
       }
 
-      return { minute, kind, label, player, teamSide, teamAbbr };
+      return { minute, kind, label, player, assister, teamSide, teamAbbr };
     };
 
     let events = rawEvents.map(mapEvent).filter(Boolean);
@@ -505,26 +509,80 @@
       }
     }
 
-    // Alineaciones (rosters: titulares + suplentes con formación, goles, tarjetas y cambios)
+    // Alineaciones (rosters: titulares + suplentes con formación, goles exactos, asistencias y puntuación)
+    const matchState = headerComp?.status?.type?.state || 'pre';
+    const homeScoreNum = Number(extractScore(homeComp)) || 0;
+    const awayScoreNum = Number(extractScore(awayComp)) || 0;
+
+    function computePlayerRating(info) {
+      if (matchState === 'pre' || (!info.starter && !info.subbedIn)) return null;
+
+      let score = info.starter ? 6.3 : 6.1;
+      score += Math.min(info.goals, 3) * 1.15 + Math.max(0, info.goals - 3) * 0.5;
+      score += Math.min(info.assists, 3) * 0.75;
+      score += Math.min(info.shotsOnTarget * 0.22, 0.88);
+      score += Math.min(info.shots * 0.05, 0.3);
+
+      if (info.isGk) {
+        score += Math.min(info.saves * 0.32, 1.9);
+        if (info.teamConceded === 0) score += 0.7;
+        else score -= Math.min(info.goalsConceded * 0.35, 1.75);
+      } else if (info.posGroup === 'DEF') {
+        if (info.teamConceded === 0) score += 0.45;
+        else score -= Math.min(info.teamConceded * 0.18, 0.9);
+      } else if (info.posGroup === 'MED' && info.teamConceded === 0) {
+        score += 0.15;
+      }
+
+      score += Math.min(info.foulsSuffered * 0.1, 0.4);
+      score -= Math.min(info.foulsCommitted * 0.08, 0.4);
+      score -= Math.min(info.offsides * 0.08, 0.24);
+      if (info.yellowCard) score -= 0.3;
+      if (info.redCard) score -= 1.35;
+      score -= info.ownGoals * 0.9;
+
+      if (info.teamWon) score += info.starter ? 0.35 : 0.2;
+      else if (info.teamLost) score -= info.starter ? 0.25 : 0.15;
+
+      const clamped = Math.max(3.5, Math.min(9.9, score));
+      return Number(clamped.toFixed(1));
+    }
+
     const rawRosters = Array.isArray(data?.rosters) ? data.rosters : [];
     const lineups = rawRosters
       .map((rosterBlock) => {
+        const isAway = rosterBlock.homeAway === 'away';
+        const teamConceded = isAway ? homeScoreNum : awayScoreNum;
+        const teamScored = isAway ? awayScoreNum : homeScoreNum;
+        const teamWon = matchState === 'post' && teamScored > teamConceded;
+        const teamLost = matchState === 'post' && teamScored < teamConceded;
         const players = Array.isArray(rosterBlock?.roster) ? rosterBlock.roster : [];
+
         const normalizePlayer = (p) => {
           const plays = Array.isArray(p.plays) ? p.plays : [];
           const statsMap = new Map(
             (Array.isArray(p.stats) ? p.stats : []).map((s) => [s.name, s.displayValue ?? String(s.value ?? 0)]),
           );
+          const statNum = (key) => Number(statsMap.get(key)) || 0;
+
+          // Separar estrictamente goleador (didScore) de asistidor (didAssist) para no duplicar goles
           const goalMins = plays
-            .filter((pl) => pl.scoringPlay && !pl.ownGoal)
+            .filter((pl) => pl.didScore === true || (pl.scoringPlay && !pl.didAssist && !pl.ownGoal && pl.didScore !== false))
             .map((pl) => pl.clock?.displayValue)
             .filter(Boolean);
+
+          const assistMins = plays
+            .filter((pl) => pl.didAssist === true)
+            .map((pl) => pl.clock?.displayValue)
+            .filter(Boolean);
+
           const subPlay = plays.find((pl) => pl.substitution);
-          const hasYellow = plays.some((pl) => pl.yellowCard) || Number(statsMap.get('yellowCards')) > 0;
-          const hasRed = plays.some((pl) => pl.redCard) || Number(statsMap.get('redCards')) > 0;
+          const hasYellow = plays.some((pl) => pl.yellowCard) || statNum('yellowCards') > 0;
+          const hasRed = plays.some((pl) => pl.redCard) || statNum('redCards') > 0;
           const rawPos = String(p.position?.abbreviation || '').toUpperCase();
           const posName = String(p.position?.name || '');
           const posDisplay = String(p.position?.displayName || '');
+          const posGroup = App.config.translatePosition(rawPos, posName);
           const isGk =
             posName.toLowerCase().includes('goalkeeper') ||
             (Boolean(p.starter) && Number(p.formationPlace) === 1);
@@ -551,12 +609,37 @@
           pushStat('foulsSuffered', 'Faltas recibidas', false);
           pushStat('offsides', 'Fueras de juego', false);
 
+          const goalsCount = Math.max(statNum('totalGoals'), goalMins.length);
+          const assistsCount = Math.max(statNum('goalAssists'), assistMins.length);
+
+          const rating = computePlayerRating({
+            starter: Boolean(p.starter),
+            subbedIn: Boolean(p.subbedIn),
+            isGk,
+            posGroup,
+            goals: goalsCount,
+            assists: assistsCount,
+            shots: statNum('totalShots'),
+            shotsOnTarget: statNum('shotsOnTarget'),
+            saves: statNum('saves'),
+            goalsConceded: statNum('goalsConceded') || teamConceded,
+            teamConceded,
+            foulsCommitted: statNum('foulsCommitted'),
+            foulsSuffered: statNum('foulsSuffered'),
+            offsides: statNum('offsides'),
+            ownGoals: statNum('ownGoals'),
+            yellowCard: hasYellow,
+            redCard: hasRed,
+            teamWon,
+            teamLost,
+          });
+
           return {
             id: String(p.athlete?.id || ''),
             jersey: p.jersey || '—',
             name: p.athlete?.displayName || p.athlete?.shortName || 'Jugador',
             shortName: p.athlete?.shortName || p.athlete?.displayName || 'Jugador',
-            position: App.config.translatePosition(rawPos, posName),
+            position: posGroup,
             positionName: posName,
             positionDisplay: posDisplay,
             rawPosition: rawPos,
@@ -569,6 +652,9 @@
             yellowCard: hasYellow,
             redCard: hasRed,
             goalMins,
+            assistMins,
+            rating,
+            isMvp: false,
             matchStats,
           };
         };
@@ -583,7 +669,7 @@
         const teamColor = /^[0-9a-fA-F]{6}$/.test(rawColor) ? `#${rawColor}` : '';
 
         return {
-          side: rosterBlock.homeAway === 'away' ? 'away' : 'home',
+          side: isAway ? 'away' : 'home',
           teamId: String(rosterBlock.team?.id || ''),
           teamName: rosterBlock.team?.displayName || rosterBlock.team?.name || 'Equipo',
           teamLogo: extractLogo(rosterBlock.team),
@@ -594,6 +680,19 @@
         };
       })
       .toSorted((a, b) => (a.side === 'home' ? -1 : 1) - (b.side === 'home' ? -1 : 1));
+
+    // Marcar MVP (mayor puntuación del partido al finalizar)
+    if (matchState === 'post') {
+      let bestPlayer = null;
+      for (const teamL of lineups) {
+        for (const p of [...teamL.starters, ...teamL.subs]) {
+          if (p.rating !== null && (!bestPlayer || p.rating > bestPlayer.rating)) {
+            bestPlayer = p;
+          }
+        }
+      }
+      if (bestPlayer) bestPlayer.isMvp = true;
+    }
 
     // Últimos 5 partidos previos de ambos equipos (lastFiveGames)
     const rawLastFive = Array.isArray(data?.lastFiveGames) ? data.lastFiveGames : [];
@@ -740,6 +839,155 @@
     };
 
     App.storage.cacheSet(cacheKey, result, TTL_LEADERS_MS);
+    return result;
+  }
+
+  function diffDays(dateKeyA, dateKeyB) {
+    const a = App.config.parseDateKey(dateKeyA).getTime();
+    const b = App.config.parseDateKey(dateKeyB).getTime();
+    return Math.round((b - a) / (24 * 60 * 60 * 1000));
+  }
+
+  function translateRoundPhase(slugStr) {
+    const s = String(slugStr || '').toLowerCase();
+    if (s.includes('semifinal')) return 'Semifinales';
+    if (s.includes('quarterfinal')) return 'Cuartos de final';
+    if (s.includes('round-of-16') || s.includes('rd-of-16')) return 'Octavos de final';
+    if (s.includes('playoff')) return 'Playoffs';
+    if (s.includes('final') && !s.includes('semi') && !s.includes('quarter')) return 'Final';
+    if (s.includes('league-phase')) return 'Fase de Liga';
+    if (s.includes('group')) return 'Fase de Grupos';
+    return '';
+  }
+
+  async function fetchLeagueUpcomingRounds(leagueSlug, options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const todayKey = App.config.getTodayKey();
+    const cacheKey = `upcoming-rounds:${leagueSlug}:${todayKey}`;
+
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return cached;
+    }
+
+    const baseUrl = `${ESPN_SITE_BASE}/${leagueSlug}/scoreboard`;
+    const baseData = await fetchJson(baseUrl, { timeoutMs: 9000, signal });
+    const leagueMeta = App.config.LEAGUE_MAP.get(leagueSlug) || {
+      slug: leagueSlug,
+      name: baseData?.leagues?.[0]?.name || leagueSlug,
+      shortName: leagueSlug,
+      region: 'Fútbol',
+      priority: 30,
+    };
+
+    const rawCalendar = baseData?.leagues?.[0]?.calendar || [];
+    const baseEvents = (Array.isArray(baseData?.events) ? baseData.events : [])
+      .map((ev) => normalizeEvent(ev, leagueMeta))
+      .filter(Boolean);
+
+    let extraMatches = [];
+
+    if (rawCalendar.length > 0 && typeof rawCalendar[0] === 'string') {
+      // Ligas domésticas: calendar trae las fechas exactas de cada fecha/jornada
+      const upcomingDateKeys = rawCalendar
+        .map((iso) => String(iso).slice(0, 10))
+        .filter((dk) => dk >= todayKey)
+        .slice(0, 10);
+
+      if (upcomingDateKeys.length > 0) {
+        const settled = await Promise.allSettled(
+          upcomingDateKeys.map((dk) =>
+            fetchSingleLeagueScoreboard(leagueSlug, App.config.dateKeyToEspn(dk), signal),
+          ),
+        );
+        extraMatches = settled
+          .filter((r) => r.status === 'fulfilled')
+          .flatMap((r) => r.value);
+      }
+    } else {
+      // Torneos internacionales (Champions, Europa, Libertadores, Sudamericana):
+      // consultar los días cercanos al próximo partido encontrado (o los próximos 12 días)
+      const anchorKey =
+        baseEvents.find((m) => m.dateKeyLocal >= todayKey)?.dateKeyLocal || todayKey;
+      const probeDays = [0, 1, 2, 7, 8, 9, 14, 15];
+      const settled = await Promise.allSettled(
+        probeDays.map((offset) => {
+          const dk = App.config.addDays(anchorKey, offset);
+          return fetchSingleLeagueScoreboard(leagueSlug, App.config.dateKeyToEspn(dk), signal);
+        }),
+      );
+      extraMatches = settled
+        .filter((r) => r.status === 'fulfilled')
+        .flatMap((r) => r.value);
+    }
+
+    // Combinar, deduplicar y quedarse con partidos próximos o en juego
+    const mergedMap = new Map();
+    for (const m of [...baseEvents, ...extraMatches]) {
+      if (!m) continue;
+      if (m.state === 'post' && m.dateKeyLocal < todayKey) continue;
+      if (m.state === 'pre' || m.state === 'in') {
+        if (!mergedMap.has(m.id)) mergedMap.set(m.id, m);
+      }
+    }
+
+    const upcoming = Array.from(mergedMap.values()).toSorted(
+      (a, b) => new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime(),
+    );
+
+    // Agrupar fechas contiguas (separadas por <= 2 días y ventana máxima de 4 días) en Jornadas
+    const clusters = [];
+    for (const match of upcoming) {
+      const dk = match.dateKeyLocal;
+      const lastCluster = clusters.at(-1);
+      if (
+        !lastCluster ||
+        diffDays(lastCluster.endDate, dk) > 2 ||
+        diffDays(lastCluster.startDate, dk) > 4
+      ) {
+        clusters.push({
+          startDate: dk,
+          endDate: dk,
+          matches: [match],
+        });
+      } else {
+        lastCluster.endDate = dk;
+        lastCluster.matches.push(match);
+      }
+    }
+
+    const phaseLabel = translateRoundPhase(baseData?.events?.[0]?.season?.slug);
+    const rounds = clusters.map((cluster, idx) => {
+      const rangeText =
+        cluster.startDate === cluster.endDate
+          ? App.config.formatMediumDate(cluster.startDate)
+          : `${App.config.formatShortDate(cluster.startDate)} – ${App.config.formatShortDate(cluster.endDate)}`;
+
+      let title;
+      if (idx === 0 && cluster.startDate <= App.config.addDays(todayKey, 1)) {
+        title = phaseLabel ? `${phaseLabel} · En curso` : 'Jornada actual';
+      } else if (idx === 0 || (idx === 1 && clusters[0].startDate <= App.config.addDays(todayKey, 1))) {
+        title = phaseLabel ? `${phaseLabel} · Próxima fecha` : 'Próxima jornada';
+      } else {
+        title = phaseLabel ? `${phaseLabel} · ${rangeText}` : `Jornada · ${rangeText}`;
+      }
+
+      return {
+        id: `${leagueSlug}-round-${idx}`,
+        title,
+        rangeText,
+        matches: cluster.matches,
+      };
+    });
+
+    const result = {
+      leagueSlug,
+      leagueName: leagueMeta.name,
+      seasonName: baseData?.season?.displayName || '',
+      rounds,
+    };
+
+    App.storage.cacheSet(cacheKey, result, TTL_STANDINGS_MS);
     return result;
   }
 
@@ -1131,6 +1379,7 @@
     fetchMatchSummary,
     fetchLeagueStandings,
     fetchLeagueLeaders,
+    fetchLeagueUpcomingRounds,
     fetchLeagueTeams,
     loadTeamDirectory,
     searchTeamsGlobal,

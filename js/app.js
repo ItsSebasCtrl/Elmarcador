@@ -22,13 +22,17 @@
     lineupMode: 'pitch', // 'pitch' | 'list'
     standingsLeague:
       App.storage.getFavoriteLeagues()[0] || initialPrefs.enabledLeagues[0] || 'esp.1',
-    standingsMode: 'table', // 'table' | 'scorers' | 'assists'
+    standingsMode: 'table', // 'table' | 'upcoming' | 'scorers' | 'assists'
     standingsData: null,
+    upcomingRoundsData: null,
     leadersData: null,
     standingsLoading: false,
     standingsError: null,
     followedTeams: App.storage.getFollowedTeams(),
     suggestedTeams: App.config.FALLBACK_SUGGESTED_TEAMS,
+    cloudUser: null,
+    cloudBusy: false,
+    cloudStatus: 'idle',
     scheduleCache: new Map(),
     searchQuery: '',
     searchLeagueShortcut: null,
@@ -685,15 +689,17 @@
     renderStandingsModeToggle();
     const meta = App.config.LEAGUE_MAP.get(state.standingsLeague);
     const modeLabel =
-      state.standingsMode === 'scorers'
-        ? 'Máximos goleadores'
-        : state.standingsMode === 'assists'
-          ? 'Máximos asistidores'
-          : 'Tabla de posiciones';
+      state.standingsMode === 'upcoming'
+        ? 'Próximos partidos por jornada'
+        : state.standingsMode === 'scorers'
+          ? 'Máximos goleadores'
+          : state.standingsMode === 'assists'
+            ? 'Máximos asistidores'
+            : 'Tabla de posiciones';
 
     ui.standingsSubtitle.textContent = meta
       ? `${modeLabel} · ${meta.name} (${meta.region})`
-      : 'Clasificación, máximos goleadores y asistidores por competición.';
+      : 'Clasificación, próximas jornadas y líderes por competición.';
 
     if (state.standingsLoading) {
       ui.standingsContainer.replaceChildren(App.dom.createSkeletonFeed(1, 6));
@@ -726,6 +732,30 @@
 
       ui.standingsContainer.replaceChildren(
         App.dom.createStandingsView(state.standingsData, getFollowedIdSet(), isFav),
+      );
+      return;
+    }
+
+    if (state.standingsMode === 'upcoming') {
+      if (!state.upcomingRoundsData || state.upcomingRoundsData.rounds.length === 0) {
+        ui.standingsContainer.replaceChildren(
+          App.dom.createEmptyState({
+            title: 'Sin próximos partidos programados',
+            description: 'No hay próximas jornadas publicadas todavía para esta competición.',
+            buttons: [
+              {
+                label: 'Ver tabla de posiciones',
+                primary: true,
+                dataset: { action: 'select-standings-mode', standingsMode: 'table' },
+              },
+            ],
+          }),
+        );
+        return;
+      }
+
+      ui.standingsContainer.replaceChildren(
+        App.dom.createUpcomingRoundsView(state.upcomingRoundsData, getFollowedIdSet(), isFav),
       );
       return;
     }
@@ -773,6 +803,18 @@
           signal: state.standingsController.signal,
         });
         state.standingsData = data;
+      } else if (state.standingsMode === 'upcoming') {
+        const data = await App.api.fetchLeagueUpcomingRounds(state.standingsLeague, {
+          forceRefresh,
+          signal: state.standingsController.signal,
+        });
+        state.upcomingRoundsData = data;
+        // Registrar los próximos partidos en matchesById para poder abrir su modal al hacer clic
+        for (const round of data.rounds || []) {
+          for (const m of round.matches || []) {
+            state.matchesById.set(m.id, m);
+          }
+        }
       } else {
         const data = await App.api.fetchLeagueLeaders(state.standingsLeague, {
           forceRefresh,
@@ -787,6 +829,7 @@
       state.standingsLoading = false;
       state.standingsError = err;
       if (state.standingsMode === 'table') state.standingsData = null;
+      else if (state.standingsMode === 'upcoming') state.upcomingRoundsData = null;
       else state.leadersData = null;
       renderStandingsView();
     }
@@ -1210,6 +1253,12 @@
         state.preferences,
         getNotificationSupportInfo(),
         getFavoriteLeagueSet(),
+        {
+          user: state.cloudUser,
+          status: state.cloudStatus,
+          busy: state.cloudBusy,
+          supported: App.cloud ? App.cloud.isSupportedEnvironment() : false,
+        },
       ),
     );
   }
@@ -1239,6 +1288,8 @@
       renderSettingsDialog();
     }
 
+    App.cloud?.schedulePush();
+
     showToast(
       res.favorite
         ? `${leagueName} añadida a ligas favoritas`
@@ -1264,6 +1315,7 @@
     if (reloadFeed && (state.activeView === 'today' || state.activeView === 'results')) {
       loadMatches();
     }
+    App.cloud?.schedulePush();
   }
 
   function handleToggleFollow(team) {
@@ -1297,6 +1349,7 @@
       );
     }
 
+    App.cloud?.schedulePush();
     showToast(result.followed ? `Siguiendo a ${team.name}` : `Dejaste de seguir a ${team.name}`);
   }
 
@@ -1394,29 +1447,44 @@
         state.standingsMode = actionTarget.dataset.standingsMode || 'table';
         loadStandings();
         break;
-      case 'copy-profile-code':
-        await copyTextWithFeedback(
-          App.storage.exportProfileCode(),
-          'Código de respaldo copiado — pégalo en tu otro dispositivo',
-        );
-        break;
-      case 'copy-profile-link': {
-        const code = App.storage.exportProfileCode();
-        const base = window.location.href.split('#')[0];
-        await copyTextWithFeedback(
-          `${base}#perfil=${code}`,
-          'Enlace directo copiado — ábrelo en tu celular para importar todo',
-        );
+      case 'cloud-signin-google': {
+        state.cloudBusy = true;
+        renderSettingsDialog();
+        try {
+          const res = await App.cloud.signInWithGoogle();
+          state.cloudBusy = false;
+          renderSettingsDialog();
+          if (res?.signedIn) {
+            showToast('Sesión iniciada con Google · Sincronización activa', { isGoalAlert: true, duration: 4200 });
+          }
+        } catch (err) {
+          state.cloudBusy = false;
+          renderSettingsDialog();
+          showToast(err?.message || 'No se pudo iniciar sesión con Google.', { duration: 5200 });
+        }
         break;
       }
-      case 'import-profile-code': {
-        const input = document.getElementById('sync-import-input');
+      case 'cloud-sync-now': {
+        state.cloudBusy = true;
+        renderSettingsDialog();
         try {
-          const summary = App.storage.importProfileCode(input?.value || '');
-          refreshAfterProfileImport(summary);
-          if (input) input.value = '';
-        } catch (err) {
-          showToast(err?.message || 'Código inválido');
+          const ok = await App.cloud.pushNow({ force: true });
+          showToast(ok ? 'Perfil sincronizado con tu cuenta Google' : 'No se pudo sincronizar ahora');
+        } finally {
+          state.cloudBusy = false;
+          renderSettingsDialog();
+        }
+        break;
+      }
+      case 'cloud-signout-google': {
+        state.cloudBusy = true;
+        renderSettingsDialog();
+        try {
+          await App.cloud.signOutGoogle();
+          showToast('Sesión cerrada (tus favoritos locales se conservan)');
+        } finally {
+          state.cloudBusy = false;
+          renderSettingsDialog();
         }
         break;
       }
@@ -1511,6 +1579,7 @@
         if (state.activeView === 'today' || state.activeView === 'results') {
           loadMatches();
         }
+        App.cloud?.schedulePush();
         showToast('Ligas y alertas restablecidas');
         break;
       default:
@@ -1551,22 +1620,7 @@
     }
   }
 
-  async function copyTextWithFeedback(text, successMsg) {
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(successMsg, { duration: 3600 });
-    } catch {
-      const input = document.getElementById('sync-import-input');
-      if (input) {
-        input.value = text;
-        input.focus();
-        input.select();
-      }
-      showToast('Código colocado en el campo para copiarlo manualmente', { duration: 3800 });
-    }
-  }
-
-  function refreshAfterProfileImport(summary) {
+  function refreshAfterProfileImport(summary, customTitle = null) {
     state.followedTeams = App.storage.getFollowedTeams();
     state.favoriteLeagues = App.storage.getFavoriteLeagues();
     state.preferences = App.storage.getPreferences();
@@ -1589,27 +1643,11 @@
       renderSearchView();
     }
 
+    const prefix = customTitle || 'Perfil sincronizado';
     showToast(
-      `Perfil importado: ${summary.teamsCount} equipo(s) y ${summary.favLeaguesCount} liga(s) favorita(s)`,
-      { isGoalAlert: true, duration: 4800 },
+      `${prefix}: ${summary.teamsCount} equipo(s) y ${summary.favLeaguesCount} liga(s) favorita(s)`,
+      { isGoalAlert: true, duration: 4500 },
     );
-  }
-
-  function checkProfileHashImport() {
-    const hash = window.location.hash || '';
-    const match = hash.match(/perfil=(EM1-[A-Za-z0-9_-]+)/);
-    if (!match) return false;
-    try {
-      const summary = App.storage.importProfileCode(match[1]);
-      if (window.history?.replaceState) {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      }
-      refreshAfterProfileImport(summary);
-      return true;
-    } catch {
-      showToast('El enlace de perfil no es válido o está incompleto');
-      return false;
-    }
   }
 
   // Navegación por teclado en pestañas del modal de partido (flechas izquierda/derecha)
@@ -1928,8 +1966,27 @@
     renderSidebar();
     bindEvents();
     initPwaSupport();
-    const imported = checkProfileHashImport();
-    if (!imported) loadMatches();
+    App.cloud?.initCloudSync({
+      onAuthChange: (nextUser) => {
+        state.cloudUser = nextUser;
+        if (ui.settingsDialog.open) renderSettingsDialog();
+      },
+      onRemoteChange: (summary) => {
+        refreshAfterProfileImport(
+          summary,
+          summary.initial ? 'Perfil cargado desde tu cuenta Google' : 'Actualizado desde tu otro dispositivo',
+        );
+      },
+      onStatusChange: (nextStatus) => {
+        state.cloudStatus = nextStatus;
+        if (ui.settingsDialog.open) renderSettingsDialog();
+      },
+      onError: (message) => {
+        showToast(message, { duration: 5200 });
+        if (ui.settingsDialog.open) renderSettingsDialog();
+      },
+    });
+    loadMatches();
     warmDirectoryAndSuggestions();
     startLiveAutoRefresh();
   }

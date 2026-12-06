@@ -758,6 +758,20 @@
     return svg;
   }
 
+  function createRatingPill(rating, isMvp = false, extraClass = '') {
+    if (rating === null || rating === undefined) return null;
+    const tier =
+      rating >= 8.0 ? 'is-elite' : rating >= 7.0 ? 'is-good' : rating >= 6.0 ? 'is-avg' : 'is-low';
+    const text = isMvp ? `${rating.toFixed(1)} ★` : rating.toFixed(1);
+    return el('span', {
+      className: ['rating-pill', tier, isMvp ? 'is-mvp' : '', extraClass].filter(Boolean).join(' '),
+      text,
+      ariaLabel: isMvp
+        ? `Puntuación ${rating.toFixed(1)}, figura del partido`
+        : `Puntuación ${rating.toFixed(1)}`,
+    });
+  }
+
   function createPitchPlayerToken(player, kit, isGk, teamSide, isSelected) {
     const pips = [];
     if (player.goalMins?.length) {
@@ -766,6 +780,15 @@
           className: 'pitch-pip is-goal',
           text: player.goalMins.length > 1 ? String(player.goalMins.length) : '●',
           ariaLabel: `${player.goalMins.length} gol(es)`,
+        }),
+      );
+    }
+    if (player.assistMins?.length) {
+      pips.push(
+        el('span', {
+          className: 'pitch-pip is-assist',
+          text: player.assistMins.length > 1 ? `A${player.assistMins.length}` : 'A',
+          ariaLabel: `${player.assistMins.length} asistencia(s)`,
         }),
       );
     }
@@ -793,6 +816,7 @@
     );
 
     const compactLabel = player.shortName || player.name;
+    const ratingNode = createRatingPill(player.rating, player.isMvp, 'pitch-rating');
 
     return el(
       'button',
@@ -800,7 +824,7 @@
         type: 'button',
         className: `pitch-player${isSelected ? ' is-selected' : ''}`,
         ariaPressed: isSelected ? 'true' : 'false',
-        ariaLabel: `${player.name}, dorsal ${player.jersey}. Ver estadísticas del partido.`,
+        ariaLabel: `${player.name}, dorsal ${player.jersey}${player.rating !== null ? `, puntuación ${player.rating.toFixed(1)}` : ''}. Ver estadísticas del partido.`,
         dataset: {
           action: 'select-lineup-player',
           playerKey: `${teamSide}:${player.id || player.jersey}`,
@@ -808,6 +832,7 @@
       },
       shirt,
       el('span', { className: 'pitch-name', text: compactLabel }),
+      ratingNode,
     );
   }
 
@@ -822,6 +847,7 @@
 
     const eventsNotes = [];
     if (selectedPlayer.goalMins?.length) eventsNotes.push(`Gol: ${selectedPlayer.goalMins.join(', ')}`);
+    if (selectedPlayer.assistMins?.length) eventsNotes.push(`Asistencia: ${selectedPlayer.assistMins.join(', ')}`);
     if (selectedPlayer.yellowCard) eventsNotes.push('Tarjeta amarilla');
     if (selectedPlayer.redCard) eventsNotes.push('Tarjeta roja');
     if (selectedPlayer.subbedOut) {
@@ -843,6 +869,8 @@
         el('span', { className: 'player-stat-lbl', text: st.label }),
       ),
     );
+
+    const ratingBadge = createRatingPill(selectedPlayer.rating, selectedPlayer.isMvp);
 
     return el(
       'section',
@@ -872,17 +900,30 @@
             el('p', { className: 'player-spotlight-meta', text: metaParts.join(' · ') }),
           ),
         ),
-        el('button', {
-          type: 'button',
-          className: 'text-link-btn',
-          text: 'Cerrar',
-          dataset: { action: 'close-player-spotlight' },
-        }),
+        el(
+          'div',
+          { className: 'league-group-actions' },
+          ratingBadge,
+          el('button', {
+            type: 'button',
+            className: 'text-link-btn',
+            text: 'Cerrar',
+            dataset: { action: 'close-player-spotlight' },
+          }),
+        ),
       ),
       eventsNotes.length ? el('p', { className: 'player-spotlight-meta', text: eventsNotes.join(' · ') }) : null,
       statsNodes.length
         ? el('div', { className: 'player-stats-grid' }, ...statsNodes)
         : el('p', { className: 'sidebar-hint', text: 'Sin estadísticas individuales registradas en este encuentro.' }),
+      selectedPlayer.rating !== null
+        ? el('p', {
+            className: 'rating-footnote',
+            text: selectedPlayer.isMvp
+              ? '★ Mayor puntuación del partido · Calculada según estadísticas oficiales del encuentro.'
+              : 'Puntuación calculada según goles, asistencias, remates, atajadas, disciplina y resultado.',
+          })
+        : null,
     );
   }
 
@@ -1128,7 +1169,8 @@
                 {},
                 el('strong', { text: ev.player || ev.label }),
                 ev.player ? el('span', { className: 'timeline-team-tag', text: `· ${ev.label}` }) : null,
-                ev.teamAbbr ? el('span', { className: 'timeline-team-tag', text: `(${ev.teamAbbr})` }) : null,
+                ev.assister ? el('span', { className: 'timeline-team-tag', text: `(asist. ${ev.assister})` }) : null,
+                ev.teamAbbr ? el('span', { className: 'timeline-team-tag', text: `[${ev.teamAbbr}]` }) : null,
               ),
             ),
           ),
@@ -1248,6 +1290,15 @@
               }),
             );
           }
+          if (p.assistMins?.length) {
+            badges.push(
+              el('span', {
+                className: 'player-badge-assist',
+                text: `A ${p.assistMins.join(', ')}`,
+                ariaLabel: `Asistencia al ${p.assistMins.join(', ')}`,
+              }),
+            );
+          }
           if (p.yellowCard) {
             badges.push(el('span', { className: 'player-badge-yellow', ariaLabel: 'Tarjeta amarilla' }));
           }
@@ -1271,6 +1322,9 @@
                 ariaLabel: 'Ingresó de cambio',
               }),
             );
+          }
+          if (p.rating !== null) {
+            badges.push(createRatingPill(p.rating, p.isMvp));
           }
 
           return el(
@@ -1866,6 +1920,23 @@
     return frag;
   }
 
+  function createUpcomingRoundsView(roundsData, followedSet, isFavoriteLeague = false) {
+    const frag = document.createDocumentFragment();
+    const rounds = roundsData?.rounds || [];
+
+    rounds.forEach((round, idx) => {
+      frag.appendChild(
+        createLeagueGroup(round.title, `${roundsData.leagueName} · ${round.rangeText}`, round.matches, followedSet, {
+          showDateLabel: true,
+          leagueSlug: idx === 0 ? roundsData.leagueSlug : '',
+          isFavoriteLeague: idx === 0 ? isFavoriteLeague : false,
+        }),
+      );
+    });
+
+    return frag;
+  }
+
   function createLeadersView(leadersData, mode, followedSet, isFavoriteLeague = false) {
     const isScorers = mode === 'scorers';
     const list = isScorers ? leadersData?.scorers || [] : leadersData?.assists || [];
@@ -1966,11 +2037,180 @@
     );
   }
 
-  function createSettingsDialogBody(prefs, notifInfo, favoriteLeagueSet = new Set()) {
+  function createGoogleIconSvg() {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '18');
+    svg.setAttribute('height', '18');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'google-g-icon');
+
+    const paths = [
+      {
+        fill: '#4285F4',
+        d: 'M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z',
+      },
+      {
+        fill: '#34A853',
+        d: 'M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z',
+      },
+      {
+        fill: '#FBBC05',
+        d: 'M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z',
+      },
+      {
+        fill: '#EA4335',
+        d: 'M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z',
+      },
+    ];
+
+    for (const item of paths) {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('fill', item.fill);
+      path.setAttribute('d', item.d);
+      svg.appendChild(path);
+    }
+
+    return svg;
+  }
+
+  function createUserAvatar(user) {
+    const initials = (user.displayName || user.email || 'U').trim().slice(0, 1).toUpperCase();
+    const fallback = () => el('span', { className: 'sync-avatar-fallback', text: initials, 'aria-hidden': 'true' });
+
+    if (!user.photoURL || !/^https?:\/\//i.test(user.photoURL)) {
+      return fallback();
+    }
+
+    const img = el('img', {
+      className: 'sync-avatar',
+      src: user.photoURL,
+      alt: '',
+      width: 40,
+      height: 40,
+      loading: 'lazy',
+      decoding: 'async',
+      referrerPolicy: 'no-referrer',
+    });
+    img.addEventListener('error', () => {
+      img.replaceWith(fallback());
+    });
+    return img;
+  }
+
+  function createSettingsDialogBody(prefs, notifInfo, favoriteLeagueSet = new Set(), cloudInfo = {}) {
     const frag = document.createDocumentFragment();
     const enabledSet = new Set(prefs.enabledLeagues);
 
-    // 1. Alertas de gol y partido
+    // 1. Cuenta Google y sincronización automática PC ↔ Celular
+    const { user = null, status = 'idle', busy = false, supported = false } = cloudInfo;
+    let syncBodyNodes;
+
+    if (user) {
+      const statusText =
+        status === 'synced'
+          ? 'Sincronización automática activa'
+          : status === 'connecting'
+            ? 'Sincronizando con la nube…'
+            : status === 'error'
+              ? 'Sin conexión (se actualizará al reconectar)'
+              : 'Conectado';
+
+      syncBodyNodes = [
+        el(
+          'div',
+          { className: 'sync-account-card' },
+          el(
+            'div',
+            { className: 'sync-account-id' },
+            createUserAvatar(user),
+            el(
+              'div',
+              { className: 'sync-account-meta' },
+              el('p', { className: 'sync-account-name', text: user.displayName || 'Cuenta Google' }),
+              el('p', { className: 'sync-account-email', text: user.email }),
+            ),
+          ),
+          el(
+            'span',
+            { className: 'sync-status-line' },
+            el('span', { className: `sync-dot is-${status}`, 'aria-hidden': 'true' }),
+            el('span', { text: statusText }),
+          ),
+        ),
+        el('p', {
+          className: 'sidebar-hint',
+          style: { 'margin-block-end': '0' },
+          text: 'Tus equipos seguidos, ligas favoritas y preferencias se sincronizan automáticamente en tu PC y celular al iniciar sesión con esta cuenta.',
+        }),
+        el(
+          'div',
+          { className: 'state-actions', style: { 'justify-content': 'flex-start' } },
+          el('button', {
+            type: 'button',
+            className: 'btn-secondary',
+            text: busy ? 'Sincronizando…' : 'Sincronizar ahora',
+            disabled: busy,
+            dataset: { action: 'cloud-sync-now' },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'text-link-btn',
+            text: 'Cerrar sesión',
+            disabled: busy,
+            dataset: { action: 'cloud-signout-google' },
+          }),
+        ),
+      ];
+    } else if (!supported) {
+      syncBodyNodes = [
+        el('p', {
+          className: 'sidebar-hint',
+          style: { 'margin-block-end': '0' },
+          text: 'Estás abriendo la página como archivo local. Para iniciar sesión con Google y sincronizar tu PC con el celular, ábrela desde tu enlace de GitHub Pages (HTTPS). Aquí tus favoritos siguen guardándose normalmente en este navegador.',
+        }),
+      ];
+    } else {
+      syncBodyNodes = [
+        el('p', {
+          className: 'sidebar-hint',
+          style: { 'margin-block-end': '0' },
+          text: 'Inicia sesión con tu cuenta de Google para mantener tus equipos seguidos, ligas favoritas y alertas sincronizados automáticamente entre tu PC y celular. Tus datos son privados y solo accesibles desde tu cuenta.',
+        }),
+        status === 'unauthorized'
+          ? el('p', {
+              className: 'sync-error-note',
+              text: 'No se pudo validar tu cuenta de Google. Verifica tu correo e intenta iniciar sesión de nuevo.',
+            })
+          : null,
+        el(
+          'div',
+          { className: 'state-actions', style: { 'justify-content': 'flex-start' } },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'btn-google',
+              disabled: busy,
+              dataset: { action: 'cloud-signin-google' },
+            },
+            createGoogleIconSvg(),
+            el('span', { text: busy ? 'Conectando con Google…' : 'Iniciar sesión con Google' }),
+          ),
+        ),
+      ].filter(Boolean);
+    }
+
+    frag.appendChild(
+      el(
+        'section',
+        { className: 'settings-section' },
+        el('h3', { className: 'detail-heading', text: 'Cuenta Google y sincronización' }),
+        el('div', { className: 'sync-box' }, ...syncBodyNodes),
+      ),
+    );
+
+    // 2. Alertas de gol y partido
     const alertsCheck = el('input', {
       type: 'checkbox',
       id: 'pref-alerts-enabled',
@@ -2133,67 +2373,6 @@
       ),
     );
 
-    // 3. Sincronización PC ↔ Celular (Exportar / Importar sin cuentas)
-    const isHttpWeb =
-      window.location.protocol === 'https:' ||
-      window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1';
-
-    frag.appendChild(
-      el(
-        'section',
-        { className: 'settings-section' },
-        el('h3', { className: 'detail-heading', text: 'Pasar favoritos entre PC y celular' }),
-        el(
-          'div',
-          { className: 'sync-box' },
-          el('p', {
-            className: 'sidebar-hint',
-            style: { 'margin-block-end': '0' },
-            text: isHttpWeb
-              ? 'Copia tu enlace directo y ábrelo en tu celular (o PC) para cargar al instante tus equipos seguidos, ligas favoritas y orden.'
-              : 'Copia tu código de respaldo para pegarlo en otro navegador o en tu celular sin crear cuentas.',
-          }),
-          el(
-            'div',
-            { className: 'state-actions', style: { 'justify-content': 'flex-start' } },
-            isHttpWeb
-              ? el('button', {
-                  type: 'button',
-                  className: 'btn-primary',
-                  text: 'Copiar enlace directo',
-                  dataset: { action: 'copy-profile-link' },
-                })
-              : null,
-            el('button', {
-              type: 'button',
-              className: isHttpWeb ? 'btn-secondary' : 'btn-primary',
-              text: 'Copiar código',
-              dataset: { action: 'copy-profile-code' },
-            }),
-          ),
-          el(
-            'div',
-            { className: 'sync-import-row' },
-            el('label', { htmlFor: 'sync-import-input', className: 'visually-hidden', text: 'Pegar código de respaldo' }),
-            el('input', {
-              type: 'text',
-              id: 'sync-import-input',
-              className: 'sync-code-input',
-              placeholder: 'Pega aquí un código EM1-… o enlace',
-              autocomplete: 'off',
-            }),
-            el('button', {
-              type: 'button',
-              className: 'btn-secondary',
-              text: 'Importar',
-              dataset: { action: 'import-profile-code' },
-            }),
-          ),
-        ),
-      ),
-    );
-
     return frag;
   }
 
@@ -2297,6 +2476,7 @@
     createMatchDialogBody,
     createTeamDialogBody,
     createStandingsView,
+    createUpcomingRoundsView,
     createLeadersView,
     createSettingsDialogBody,
     createInstallDialogBody,

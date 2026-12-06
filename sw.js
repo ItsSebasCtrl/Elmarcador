@@ -1,10 +1,11 @@
-const CACHE_NAME = 'elmarcador-shell-v7';
+const CACHE_NAME = 'elmarcador-shell-v11';
 const SHELL_ASSETS = [
   './',
   './index.html',
   './css/styles.css',
   './js/config.js',
   './js/storage.js',
+  './js/cloud.js',
   './js/api.js',
   './js/dom.js',
   './js/app.js',
