@@ -134,9 +134,9 @@
         </a>
       </div>
 
-      <search class="quick-search" aria-label="Buscar equipos de fútbol">
+      <search class="quick-search" aria-label="Buscar equipos y jugadores de fútbol">
         <form id="header-search-form" class="search-form" role="search">
-          <label for="header-search-input" class="visually-hidden">Buscar equipo de fútbol</label>
+          <label for="header-search-input" class="visually-hidden">Buscar equipo o jugador de fútbol</label>
           <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="8"/>
             <line x1="21" y1="21" x2="16.65" y2="16.65"/>
@@ -145,7 +145,7 @@
             type="search"
             id="header-search-input"
             class="search-input"
-            placeholder="Buscar equipo (Real Madrid, Boca…)"
+            placeholder="Buscar equipo o jugador (Mbappé, Real Madrid…)"
             autocomplete="off"
             enterkeyhint="search"
           >
@@ -180,7 +180,7 @@
           </li>
           <li>
             <button type="button" class="nav-tab" id="nav-search" data-view="search">
-              Buscar equipos
+              Buscar
             </button>
           </li>
         </ul>
@@ -269,24 +269,29 @@
         <div id="following-container" class="following-view"></div>
       </section>
 
-      <!-- Vista 5: Buscar equipos -->
+      <!-- Vista 5: Buscar equipos y jugadores -->
       <section id="view-search" class="view-section" aria-labelledby="search-heading" hidden>
         <div class="section-header">
           <div>
-            <h1 id="search-heading" class="section-title">Buscar equipos</h1>
-            <p class="section-subtitle">Encuentra cualquier club o selección del mundo para seguirlo y ver su historial.</p>
+            <h1 id="search-heading" class="section-title">Buscar equipos y jugadores</h1>
+            <p class="section-subtitle">Encuentra clubes, selecciones o futbolistas del mundo para ver su ficha y estadísticas.</p>
+          </div>
+          <div class="lineup-view-toggle" id="search-mode-toggle" role="group" aria-label="Tipo de búsqueda">
+            <button type="button" class="lineup-view-btn" data-action="set-search-mode" data-search-mode="all" aria-pressed="true">Todo</button>
+            <button type="button" class="lineup-view-btn" data-action="set-search-mode" data-search-mode="teams" aria-pressed="false">Equipos</button>
+            <button type="button" class="lineup-view-btn" data-action="set-search-mode" data-search-mode="players" aria-pressed="false">Jugadores</button>
           </div>
         </div>
 
         <search class="search-panel">
           <form id="page-search-form" class="search-panel-form" role="search">
-            <label for="page-search-input" class="search-panel-label">Nombre del club, país o sigla</label>
+            <label for="page-search-input" class="search-panel-label">Nombre del jugador, club o país</label>
             <div class="search-panel-row">
               <input
                 type="search"
                 id="page-search-input"
                 class="search-panel-input"
-                placeholder="Ej: Barcelona, Boca Juniors, Flamengo, América, Liverpool, Colo-Colo…"
+                placeholder="Ej: Mbappé, Lamine Yamal, Messi, Barcelona, Boca Juniors…"
                 autocomplete="off"
                 enterkeyhint="search"
               >
@@ -297,7 +302,7 @@
         </search>
 
         <div id="search-status" class="search-status" aria-live="polite"></div>
-        <div id="search-results" class="team-grid"></div>
+        <div id="search-results" class="search-results-stack"></div>
       </section>
     </main>
 
@@ -369,6 +374,25 @@
         </button>
       </div>
       <div id="team-dialog-body" class="dialog-body"></div>
+    </div>
+  </dialog>
+
+  <!-- Modal nativo de ficha de jugador -->
+  <dialog id="player-dialog" class="editorial-dialog" closedby="any" aria-labelledby="player-dialog-title">
+    <div class="dialog-frame">
+      <div class="dialog-header">
+        <div>
+          <p class="dialog-kicker" id="player-dialog-kicker">Perfil del jugador</p>
+          <h2 id="player-dialog-title" class="dialog-title">Jugador</h2>
+        </div>
+        <button type="button" class="dialog-close-btn" data-dialog-close aria-label="Cerrar ficha del jugador">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <div id="player-dialog-body" class="dialog-body"></div>
     </div>
   </dialog>
 

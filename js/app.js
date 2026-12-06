@@ -34,12 +34,16 @@
     cloudBusy: false,
     cloudStatus: 'idle',
     scheduleCache: new Map(),
+    playerCache: new Map(),
+    searchMode: 'all', // 'all' | 'teams' | 'players'
     searchQuery: '',
     searchLeagueShortcut: null,
     searchResults: [],
+    playerSearchResults: [],
     searchLoading: false,
     activeMatchDialog: null, // { match, summaryState, activeTab }
     activeTeamDialog: null, // { team, scheduleState }
+    activePlayerDialog: null, // { playerSeed, profileState }
     deferredInstallPrompt: null,
     fetchController: null,
     standingsController: null,
@@ -379,6 +383,28 @@
       ),
     );
 
+    if (state.activeView === 'today') {
+      const targetLeague = App.config.LEAGUE_MAP.has(state.selectedLeague)
+        ? state.selectedLeague
+        : state.favoriteLeagues[0] || 'uefa.champions';
+      const targetMeta = App.config.LEAGUE_MAP.get(targetLeague);
+      buttons.push(
+        App.dom.el(
+          'button',
+          {
+            type: 'button',
+            className: 'quick-date-btn is-upcoming-shortcut',
+            dataset: { action: 'jump-league-upcoming', leagueSlug: targetLeague },
+          },
+          App.dom.el('span', { className: 'quick-date-label', text: 'Próx. semanas' }),
+          App.dom.el('span', {
+            className: 'quick-date-sub',
+            text: App.config.LEAGUE_MAP.has(state.selectedLeague) && targetMeta ? targetMeta.shortName : 'Ver jornadas',
+          }),
+        ),
+      );
+    }
+
     ui.quickDates.replaceChildren(...buttons);
     ui.dateInput.value = state.selectedDate;
   }
@@ -557,6 +583,14 @@
       }
 
       const emptyButtons = [];
+      if (App.config.LEAGUE_MAP.has(state.selectedLeague)) {
+        const lMeta = App.config.LEAGUE_MAP.get(state.selectedLeague);
+        emptyButtons.push({
+          label: `Ver próximas jornadas de ${lMeta.shortName}`,
+          primary: true,
+          dataset: { action: 'jump-league-upcoming', leagueSlug: state.selectedLeague },
+        });
+      }
       if (state.selectedLeague === 'favorites') {
         emptyButtons.push({
           label: 'Ver todas (Europa + Latam)',
@@ -566,7 +600,7 @@
       } else if (state.selectedLeague !== 'global') {
         emptyButtons.push({
           label: 'Ver feed Global (todas las ligas)',
-          primary: true,
+          primary: emptyButtons.length === 0,
           dataset: { action: 'select-league', leagueSlug: 'global' },
         });
       }
@@ -944,8 +978,18 @@
     );
   }
 
-  // === Render: Vista Buscar equipos ===
+  // === Render: Vista Buscar equipos y jugadores ===
+  function renderSearchModeToggle() {
+    if (!ui.searchModeToggle) return;
+    ui.searchModeToggle.querySelectorAll('[data-search-mode]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.dataset.searchMode === state.searchMode ? 'true' : 'false');
+    });
+  }
+
   function renderSearchLeagueShortcuts() {
+    const showShortcuts = state.searchMode !== 'players';
+    ui.searchLeagueShortcuts.hidden = !showShortcuts;
+    if (!showShortcuts) return;
     const shortcuts = App.config.DIRECTORY_LEAGUES.map((slug) => App.config.LEAGUE_MAP.get(slug)).filter(Boolean);
     const nodes = shortcuts.map((league) =>
       App.dom.el('button', {
@@ -958,45 +1002,129 @@
     ui.searchLeagueShortcuts.replaceChildren(...nodes);
   }
 
+  function buildSearchSection(headingText, cards) {
+    return App.dom.el(
+      'section',
+      { className: 'search-group-section' },
+      headingText ? App.dom.el('h2', { className: 'detail-heading', text: headingText }) : null,
+      App.dom.el('div', { className: 'team-grid' }, ...cards),
+    );
+  }
+
   function renderSearchView() {
+    renderSearchModeToggle();
     renderSearchLeagueShortcuts();
     const followedSet = getFollowedIdSet();
 
     if (state.searchLoading) {
-      ui.searchStatus.textContent = 'Buscando equipos…';
+      ui.searchStatus.textContent =
+        state.searchMode === 'players'
+          ? 'Buscando jugadores…'
+          : state.searchMode === 'teams'
+            ? 'Buscando equipos…'
+            : 'Buscando equipos y jugadores…';
       ui.searchResults.replaceChildren(App.dom.createSkeletonFeed(1, 3));
       return;
     }
 
     if (!state.searchQuery && !state.searchLeagueShortcut) {
-      ui.searchStatus.textContent = 'Clubes populares — escribe arriba o elige una liga para explorar todos sus equipos.';
-      ui.searchResults.replaceChildren(
-        ...state.suggestedTeams.map((team) => App.dom.createTeamCard(team, followedSet.has(String(team.id)))),
-      );
-      return;
-    }
-
-    if (state.searchResults.length === 0) {
-      ui.searchStatus.textContent = '';
-      ui.searchResults.replaceChildren(
-        App.dom.createEmptyState({
-          title: `Sin resultados para "${state.searchQuery}"`,
-          description: 'Prueba con otro nombre, sin abreviaturas, o explora una de las ligas de arriba.',
-        }),
-      );
+      const blocks = [];
+      if (state.searchMode === 'players') {
+        ui.searchStatus.textContent = 'Jugadores destacados — escribe arriba el nombre de cualquier futbolista para ver su ficha.';
+        blocks.push(
+          buildSearchSection(
+            '',
+            App.config.SUGGESTED_PLAYERS.map((p) => App.dom.createPlayerCard(p)),
+          ),
+        );
+      } else if (state.searchMode === 'teams') {
+        ui.searchStatus.textContent = 'Clubes populares — escribe arriba o elige una liga para explorar todos sus equipos.';
+        blocks.push(
+          buildSearchSection(
+            '',
+            state.suggestedTeams.map((t) => App.dom.createTeamCard(t, followedSet.has(String(t.id)))),
+          ),
+        );
+      } else {
+        ui.searchStatus.textContent = 'Escribe arriba para buscar cualquier jugador o club del mundo.';
+        blocks.push(
+          buildSearchSection(
+            'Jugadores destacados',
+            App.config.SUGGESTED_PLAYERS.map((p) => App.dom.createPlayerCard(p)),
+          ),
+        );
+        blocks.push(
+          buildSearchSection(
+            'Clubes populares',
+            state.suggestedTeams.map((t) => App.dom.createTeamCard(t, followedSet.has(String(t.id)))),
+          ),
+        );
+      }
+      ui.searchResults.replaceChildren(...blocks);
       return;
     }
 
     if (state.searchLeagueShortcut) {
       const league = App.config.LEAGUE_MAP.get(state.searchLeagueShortcut);
+      if (state.searchResults.length === 0) {
+        ui.searchStatus.textContent = '';
+        ui.searchResults.replaceChildren(
+          App.dom.createEmptyState({
+            title: 'Sin equipos encontrados',
+            description: 'Intenta con otra competición o escribe el nombre directamente arriba.',
+          }),
+        );
+        return;
+      }
       ui.searchStatus.textContent = `${state.searchResults.length} equipos en ${league?.name || state.searchLeagueShortcut}`;
-    } else {
-      ui.searchStatus.textContent = `${state.searchResults.length} equipos encontrados para "${state.searchQuery}"`;
+      ui.searchResults.replaceChildren(
+        buildSearchSection(
+          '',
+          state.searchResults.map((t) => App.dom.createTeamCard(t, followedSet.has(String(t.id)))),
+        ),
+      );
+      return;
     }
 
-    ui.searchResults.replaceChildren(
-      ...state.searchResults.map((team) => App.dom.createTeamCard(team, followedSet.has(String(team.id)))),
-    );
+    const showPlayers = state.searchMode === 'all' || state.searchMode === 'players';
+    const showTeams = state.searchMode === 'all' || state.searchMode === 'teams';
+    const players = showPlayers ? state.playerSearchResults : [];
+    const teams = showTeams ? state.searchResults : [];
+
+    if (players.length === 0 && teams.length === 0) {
+      ui.searchStatus.textContent = '';
+      ui.searchResults.replaceChildren(
+        App.dom.createEmptyState({
+          title: `Sin resultados para "${state.searchQuery}"`,
+          description: 'Prueba con el apellido del jugador, otro nombre de club o explora una liga arriba.',
+        }),
+      );
+      return;
+    }
+
+    const summaryParts = [];
+    if (players.length > 0) summaryParts.push(`${players.length} jugador${players.length === 1 ? '' : 'es'}`);
+    if (teams.length > 0) summaryParts.push(`${teams.length} equipo${teams.length === 1 ? '' : 's'}`);
+    ui.searchStatus.textContent = `${summaryParts.join(' y ')} para "${state.searchQuery}"`;
+
+    const sections = [];
+    if (players.length > 0) {
+      sections.push(
+        buildSearchSection(
+          state.searchMode === 'all' ? `Jugadores (${players.length})` : '',
+          players.map((p) => App.dom.createPlayerCard(p)),
+        ),
+      );
+    }
+    if (teams.length > 0) {
+      sections.push(
+        buildSearchSection(
+          state.searchMode === 'all' ? `Equipos (${teams.length})` : '',
+          teams.map((t) => App.dom.createTeamCard(t, followedSet.has(String(t.id)))),
+        ),
+      );
+    }
+    ui.searchResults.replaceChildren(...sections);
   }
 
   async function executeTeamSearch(query) {
@@ -1009,6 +1137,7 @@
     if (!trimmed) {
       state.searchLoading = false;
       state.searchResults = [];
+      state.playerSearchResults = [];
       renderSearchView();
       return;
     }
@@ -1018,16 +1147,21 @@
     renderSearchView();
 
     try {
-      const results = await App.api.searchTeamsGlobal(trimmed, {
-        signal: state.searchController.signal,
-      });
-      state.searchResults = results;
+      const [teamsRes, playersRes] = await Promise.allSettled([
+        App.api.searchTeamsGlobal(trimmed, { signal: state.searchController.signal }),
+        App.api.searchPlayersGlobal(trimmed, { signal: state.searchController.signal }),
+      ]);
+      if (state.searchController.signal.aborted) return;
+
+      state.searchResults = teamsRes.status === 'fulfilled' ? teamsRes.value : [];
+      state.playerSearchResults = playersRes.status === 'fulfilled' ? playersRes.value : [];
       state.searchLoading = false;
       renderSearchView();
     } catch (err) {
       if (err?.name === 'AbortError') return;
       state.searchLoading = false;
       state.searchResults = [];
+      state.playerSearchResults = [];
       ui.searchStatus.textContent = 'No se pudo completar la búsqueda. Verifica tu conexión.';
       ui.searchResults.replaceChildren();
     }
@@ -1037,6 +1171,8 @@
     if (state.searchController) state.searchController.abort();
     state.searchController = new AbortController();
     state.searchQuery = '';
+    state.playerSearchResults = [];
+    if (state.searchMode === 'players') state.searchMode = 'teams';
     ui.pageSearchInput.value = '';
     state.searchLeagueShortcut = leagueSlug;
     state.searchLoading = true;
@@ -1210,6 +1346,9 @@
       ui.matchDialog.close();
     }
 
+    if (ui.playerDialog?.open) {
+      ui.playerDialog.close();
+    }
     ui.teamDialogLeague.textContent = team.leagueName || 'Fútbol';
     ui.teamDialogTitle.textContent = team.name;
 
@@ -1243,6 +1382,55 @@
       state.activeTeamDialog.scheduleState = errState;
       ui.teamDialogBody.replaceChildren(
         App.dom.createTeamDialogBody(team, errState, App.storage.isTeamFollowed(team.id)),
+      );
+    }
+  }
+
+  async function openPlayerModal(playerSeed, options = {}) {
+    const { forceRefresh = false } = options;
+    const idStr = String(playerSeed?.id || '').trim();
+    if (!idStr) return;
+
+    const existing = forceRefresh ? null : state.playerCache.get(idStr);
+    const initialProfileState = existing?.data
+      ? existing
+      : { loading: true, error: null, data: null };
+
+    ui.playerDialogKicker.textContent = playerSeed.teamName || 'Perfil del jugador';
+    ui.playerDialogTitle.textContent = playerSeed.name || 'Jugador';
+    state.activePlayerDialog = { playerSeed: { id: idStr, name: playerSeed.name || 'Jugador', teamName: playerSeed.teamName || '' }, profileState: initialProfileState };
+
+    ui.playerDialogBody.replaceChildren(
+      App.dom.createPlayerDialogBody(state.activePlayerDialog.playerSeed, initialProfileState),
+    );
+    if (!ui.playerDialog.open) {
+      ui.playerDialog.showModal();
+    }
+
+    if (existing?.data) {
+      const p = existing.data;
+      ui.playerDialogKicker.textContent = [p.team?.name, p.position].filter(Boolean).join(' · ') || 'Perfil del jugador';
+      ui.playerDialogTitle.textContent = p.name;
+      return;
+    }
+
+    try {
+      const data = await App.api.fetchPlayerProfile(idStr, { forceRefresh });
+      const loadedState = { loading: false, error: null, data };
+      state.playerCache.set(idStr, loadedState);
+      if (state.activePlayerDialog?.playerSeed.id !== idStr) return;
+      state.activePlayerDialog.profileState = loadedState;
+      ui.playerDialogKicker.textContent = [data.team?.name, data.position].filter(Boolean).join(' · ') || 'Perfil del jugador';
+      ui.playerDialogTitle.textContent = data.name;
+      ui.playerDialogBody.replaceChildren(
+        App.dom.createPlayerDialogBody(state.activePlayerDialog.playerSeed, loadedState),
+      );
+    } catch (err) {
+      const errState = { loading: false, error: err, data: null };
+      if (state.activePlayerDialog?.playerSeed.id !== idStr) return;
+      state.activePlayerDialog.profileState = errState;
+      ui.playerDialogBody.replaceChildren(
+        App.dom.createPlayerDialogBody(state.activePlayerDialog.playerSeed, errState),
       );
     }
   }
@@ -1497,6 +1685,35 @@
       case 'toggle-favorite-league':
         handleToggleFavoriteLeague(actionTarget.dataset.leagueSlug, actionTarget.dataset.leagueName);
         break;
+      case 'jump-league-upcoming': {
+        const slug = actionTarget.dataset.leagueSlug;
+        if (slug && App.config.LEAGUE_MAP.has(slug)) {
+          state.standingsLeague = slug;
+        }
+        state.standingsMode = 'upcoming';
+        switchView('standings');
+        break;
+      }
+      case 'set-search-mode': {
+        const mode = actionTarget.dataset.searchMode;
+        if (mode === 'all' || mode === 'teams' || mode === 'players') {
+          state.searchMode = mode;
+          if (mode === 'players') state.searchLeagueShortcut = null;
+          renderSearchView();
+        }
+        break;
+      }
+      case 'open-player': {
+        openPlayerModal(
+          {
+            id: actionTarget.dataset.playerId,
+            name: actionTarget.dataset.playerName || 'Jugador',
+            teamName: actionTarget.dataset.teamName || '',
+          },
+          { forceRefresh: actionTarget.dataset.forceRefresh === '1' },
+        );
+        break;
+      }
       case 'jump-favorite-league': {
         const slug = actionTarget.dataset.leagueSlug;
         if (state.activeView === 'standings') {
@@ -1806,15 +2023,6 @@
     const platform = detectPlatformInfo();
 
     if (isHttpApp && 'serviceWorker' in navigator) {
-      const hadController = Boolean(navigator.serviceWorker.controller);
-      let reloadingForSw = false;
-
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (!hadController || reloadingForSw) return;
-        reloadingForSw = true;
-        window.location.reload();
-      });
-
       navigator.serviceWorker
         .register('./sw.js', { scope: './', updateViaCache: 'none' })
         .then((reg) => {
@@ -1859,48 +2067,17 @@
     });
   }
 
-  async function reloadEntireApp() {
-    ui.refreshBtn.classList.add('is-spinning');
-    ui.refreshBtn.disabled = true;
-
-    // Limpiar caché de datos deportivos para que al volver a cargar traiga todo 100% fresco
-    App.storage.clearApiCache();
-    state.scheduleCache.clear();
-
-    // Si hay internet, limpiar caché viejo de la PWA y buscar versión nueva antes de recargar
-    if (navigator.onLine !== false) {
-      const tasks = [];
-      if ('caches' in window) {
-        tasks.push(
-          caches
-            .keys()
-            .then((keys) =>
-              Promise.all(
-                keys.filter((k) => k.startsWith('elmarcador-')).map((k) => caches.delete(k)),
-              ),
-            )
-            .catch(() => {}),
-        );
-      }
-      if (swRegistration) {
-        tasks.push(swRegistration.update().catch(() => {}));
-      }
-      if (tasks.length > 0) {
-        await Promise.race([
-          Promise.allSettled(tasks),
-          new Promise((resolve) => setTimeout(resolve, 1200)),
-        ]);
-      }
+  async function refreshMatchesOnly({ silentToast = false } = {}) {
+    if (ui.refreshBtn) {
+      ui.refreshBtn.classList.add('is-spinning');
+      ui.refreshBtn.disabled = true;
     }
 
-    window.location.reload();
-  }
-
-  async function refreshAllOnAppResume() {
+    // Recargar solo partidos, tablas y fichas deportivas — sin tocar ni reiniciar la cuenta Google
     App.storage.clearApiCache();
     state.scheduleCache.clear();
+    state.playerCache.clear();
 
-    // Actualizar fecha por si la app quedó abierta de un día para otro
     renderMastheadDate();
     if (state.activeView === 'today' && !state.recentRangeMode) {
       state.selectedDate = App.config.getTodayKey();
@@ -1910,18 +2087,35 @@
       swRegistration.update().catch(() => {});
     }
 
-    if (state.activeView === 'today' || state.activeView === 'results') {
-      await loadMatches({ forceRefresh: true, checkAlerts: true });
-    } else if (state.activeView === 'standings') {
-      await loadStandings({ forceRefresh: true });
-    } else if (state.activeView === 'following') {
-      await ensureFollowedSchedulesLoaded();
-    } else if (state.activeView === 'search' && state.searchQuery) {
-      await executeTeamSearch(state.searchQuery);
-    }
+    try {
+      if (state.activeView === 'today' || state.activeView === 'results') {
+        await loadMatches({ forceRefresh: true, checkAlerts: true });
+      } else if (state.activeView === 'standings') {
+        await loadStandings({ forceRefresh: true });
+      } else if (state.activeView === 'following') {
+        await ensureFollowedSchedulesLoaded();
+      } else if (state.activeView === 'search' && state.searchQuery) {
+        await executeTeamSearch(state.searchQuery);
+      }
 
-    if (ui.matchDialog.open && state.activeMatchDialog?.match?.id) {
-      openMatchModal(state.activeMatchDialog.match.id);
+      if (ui.matchDialog.open && state.activeMatchDialog?.match?.id) {
+        openMatchModal(state.activeMatchDialog.match.id);
+      }
+      if (ui.teamDialog.open && state.activeTeamDialog?.team?.id) {
+        openTeamModal(state.activeTeamDialog.team);
+      }
+      if (ui.playerDialog.open && state.activePlayerDialog?.playerSeed?.id) {
+        openPlayerModal(state.activePlayerDialog.playerSeed, { forceRefresh: true });
+      }
+
+      if (!silentToast) {
+        showToast('Partidos y datos actualizados');
+      }
+    } finally {
+      if (ui.refreshBtn) {
+        ui.refreshBtn.classList.remove('is-spinning');
+        ui.refreshBtn.disabled = false;
+      }
     }
   }
 
@@ -1947,9 +2141,9 @@
       }
     });
 
-    ui.refreshBtn.addEventListener('click', reloadEntireApp);
+    ui.refreshBtn.addEventListener('click', () => refreshMatchesOnly());
 
-    // Al volver a abrir la app desde segundo plano (móvil/PWA) o caché del navegador, recargar todo fresco
+    // Al volver a abrir la app desde segundo plano (móvil/PWA), recargar solo partidos sin tocar la cuenta
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         lastHiddenAt = Date.now();
@@ -1957,13 +2151,13 @@
       }
       if (document.visibilityState === 'visible' && lastHiddenAt > 0 && Date.now() - lastHiddenAt >= 10000) {
         lastHiddenAt = 0;
-        refreshAllOnAppResume();
+        refreshMatchesOnly({ silentToast: true });
       }
     });
 
     window.addEventListener('pageshow', (event) => {
       if (event.persisted) {
-        refreshAllOnAppResume();
+        refreshMatchesOnly({ silentToast: true });
       }
     });
 
@@ -2068,6 +2262,9 @@
     setupDialog(ui.teamDialog, () => {
       state.activeTeamDialog = null;
     });
+    setupDialog(ui.playerDialog, () => {
+      state.activePlayerDialog = null;
+    });
     setupDialog(ui.settingsDialog);
     setupDialog(ui.accountDialog);
     setupDialog(ui.installDialog);
@@ -2113,6 +2310,7 @@
     ui.followingContainer = document.getElementById('following-container');
     ui.goToSearchBtn = document.getElementById('go-to-search-btn');
 
+    ui.searchModeToggle = document.getElementById('search-mode-toggle');
     ui.pageSearchForm = document.getElementById('page-search-form');
     ui.pageSearchInput = document.getElementById('page-search-input');
     ui.searchLeagueShortcuts = document.getElementById('search-league-shortcuts');
@@ -2133,6 +2331,11 @@
     ui.teamDialogLeague = document.getElementById('team-dialog-league');
     ui.teamDialogTitle = document.getElementById('team-dialog-title');
     ui.teamDialogBody = document.getElementById('team-dialog-body');
+
+    ui.playerDialog = document.getElementById('player-dialog');
+    ui.playerDialogKicker = document.getElementById('player-dialog-kicker');
+    ui.playerDialogTitle = document.getElementById('player-dialog-title');
+    ui.playerDialogBody = document.getElementById('player-dialog-body');
 
     ui.settingsDialog = document.getElementById('settings-dialog');
     ui.settingsDialogBody = document.getElementById('settings-dialog-body');

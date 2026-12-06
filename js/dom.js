@@ -904,6 +904,19 @@
           'div',
           { className: 'league-group-actions' },
           ratingBadge,
+          selectedPlayer.id
+            ? el('button', {
+                type: 'button',
+                className: 'text-link-btn',
+                text: 'Ver ficha',
+                dataset: {
+                  action: 'open-player',
+                  playerId: selectedPlayer.id,
+                  playerName: selectedPlayer.name,
+                  teamName: teamLineup.teamName || '',
+                },
+              })
+            : null,
           el('button', {
             type: 'button',
             className: 'text-link-btn',
@@ -1943,71 +1956,82 @@
     const title = isScorers
       ? `Máximos goleadores · ${leadersData.leagueName}`
       : `Máximos asistidores · ${leadersData.leagueName}`;
-    const capId = `leaders-cap-${leadersData.leagueSlug.replaceAll('.', '-')}-${mode}`;
+    const mainUnitSingular = isScorers ? 'gol' : 'asist.';
+    const mainUnitPlural = isScorers ? 'goles' : 'asist.';
     const canStar = Boolean(leadersData?.leagueSlug && App.config.LEAGUE_MAP.has(leadersData.leagueSlug));
 
-    const thead = el(
-      'thead',
-      {},
-      el(
-        'tr',
-        {},
-        el('th', { scope: 'col', text: 'Jugador' }),
-        el('th', { scope: 'col', text: 'PJ' }),
-        el('th', { scope: 'col', text: 'Goles' }),
-        el('th', { scope: 'col', text: 'Asist.' }),
-      ),
-    );
+    const rows = list.map((row) => {
+      const isFollowed = row.team?.id && followedSet.has(String(row.team.id));
+      const mainCount = Number(isScorers ? row.goals : row.assists);
+      const mainDisplay = Number.isNaN(mainCount) ? String(row.value || '0') : String(mainCount);
+      const mainUnit = mainCount === 1 ? mainUnitSingular : mainUnitPlural;
 
-    const tbody = el(
-      'tbody',
-      {},
-      ...list.map((row) => {
-        const isFollowed = row.team?.id && followedSet.has(String(row.team.id));
-        return el(
-          'tr',
-          { className: isFollowed ? 'is-followed-row' : '' },
+      const secondaryParts = [];
+      if (row.matches && row.matches !== '—') secondaryParts.push(`${row.matches} PJ`);
+      if (isScorers) {
+        secondaryParts.push(`${row.assists} A`);
+      } else {
+        secondaryParts.push(`${row.goals} G`);
+      }
+
+      const rankClass = row.rank <= 3 ? `leader-rank is-top-${row.rank}` : 'leader-rank';
+
+      return el(
+        'li',
+        { className: `leader-row${isFollowed ? ' is-followed-row' : ''}` },
+        el('span', { className: rankClass, text: String(row.rank) }),
+        el(
+          'div',
+          { className: 'leader-main' },
+          el('button', {
+            type: 'button',
+            className: 'leader-player-btn',
+            text: row.name,
+            dataset: {
+              action: 'open-player',
+              playerId: row.id,
+              playerName: row.name,
+              teamName: row.team?.name || '',
+            },
+          }),
+          row.team?.name
+            ? el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'leader-club-btn',
+                  dataset: {
+                    action: 'open-team',
+                    teamId: row.team.id,
+                    teamName: row.team.name,
+                    teamShort: row.team.shortName || row.team.name,
+                    teamAbbr: row.team.abbreviation || '',
+                    teamLogo: row.team.logo || '',
+                    leagueSlug: row.team.leagueSlug || leadersData.leagueSlug,
+                    leagueName: row.team.leagueName || leadersData.leagueName,
+                  },
+                },
+                createCrest(row.team, 18),
+                el('span', { text: row.team.shortName || row.team.name }),
+              )
+            : null,
+        ),
+        el(
+          'div',
+          { className: 'leader-metrics' },
           el(
-            'th',
-            { scope: 'row' },
-            el(
-              'div',
-              { className: 'standings-club-cell' },
-              el('span', { className: 'rank-pill', text: String(row.rank) }),
-              el(
-                'div',
-                { className: 'leader-player-cell' },
-                el('span', { className: 'leader-player-name', text: row.name }),
-                row.team?.name
-                  ? el(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'leader-club-btn',
-                        dataset: {
-                          action: 'open-team',
-                          teamId: row.team.id,
-                          teamName: row.team.name,
-                          teamShort: row.team.shortName || row.team.name,
-                          teamAbbr: row.team.abbreviation || '',
-                          teamLogo: row.team.logo || '',
-                          leagueSlug: row.team.leagueSlug || leadersData.leagueSlug,
-                          leagueName: row.team.leagueName || leadersData.leagueName,
-                        },
-                      },
-                      createCrest(row.team, 18),
-                      el('span', { text: row.team.shortName || row.team.name }),
-                    )
-                  : null,
-              ),
-            ),
+            'span',
+            {
+              className: 'leader-stat-badge',
+              ariaLabel: `${mainDisplay} ${mainUnit}`,
+            },
+            el('strong', { className: 'leader-stat-num', text: mainDisplay }),
+            el('span', { className: 'leader-stat-unit', text: mainUnit }),
           ),
-          el('td', { text: row.matches }),
-          el('td', { className: isScorers ? 'col-pts' : '', text: row.goals }),
-          el('td', { className: !isScorers ? 'col-pts' : '', text: row.assists }),
-        );
-      }),
-    );
+          el('span', { className: 'leader-stat-sub', text: secondaryParts.join(' · ') }),
+        ),
+      );
+    });
 
     return el(
       'article',
@@ -2023,18 +2047,350 @@
           canStar ? createLeagueStarButton(leadersData.leagueSlug, leadersData.leagueName, isFavoriteLeague) : null,
         ),
       ),
+      el('ol', { className: 'leaders-list' }, ...rows),
+    );
+  }
+
+  function createPlayerAvatar(player, size = 44) {
+    const initials = (player.name || 'J')
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0])
+      .join('')
+      .toUpperCase();
+
+    const makeFallback = () => {
+      if (player.team?.logo && /^https?:\/\//i.test(player.team.logo)) {
+        return el(
+          'span',
+          { className: 'player-avatar-crest-wrap', style: { width: `${size}px`, height: `${size}px` } },
+          createCrest(player.team, Math.round(size * 0.72)),
+          player.jersey ? el('span', { className: 'player-avatar-jersey', text: player.jersey }) : null,
+        );
+      }
+      return el('span', {
+        className: 'player-avatar-fallback',
+        style: { width: `${size}px`, height: `${size}px` },
+        text: player.jersey || initials || 'J',
+        'aria-hidden': 'true',
+      });
+    };
+
+    if (!player.headshot || !/^https?:\/\//i.test(player.headshot)) {
+      return makeFallback();
+    }
+
+    const img = el('img', {
+      className: 'player-avatar-img',
+      src: player.headshot,
+      alt: '',
+      width: size,
+      height: size,
+      loading: 'lazy',
+      decoding: 'async',
+    });
+    img.addEventListener('error', () => img.replaceWith(makeFallback()));
+    return img;
+  }
+
+  function createPlayerCard(player) {
+    const metaParts = [];
+    if (player.position) metaParts.push(player.position);
+    if (player.team?.shortName || player.team?.name) metaParts.push(player.team.shortName || player.team.name);
+    if (player.country) metaParts.push(player.country);
+
+    return el(
+      'article',
+      { className: 'player-card' },
       el(
-        'div',
-        { className: 'table-wrapper', tabIndex: 0, role: 'region', ariaLabelledby: capId },
+        'button',
+        {
+          type: 'button',
+          className: 'player-card-btn',
+          dataset: {
+            action: 'open-player',
+            playerId: player.id,
+            playerName: player.name,
+            teamName: player.team?.name || '',
+          },
+        },
+        createPlayerAvatar(player, 44),
         el(
-          'table',
-          { className: 'standings-table' },
-          el('caption', { id: capId, className: 'visually-hidden', text: title }),
-          thead,
-          tbody,
+          'span',
+          { className: 'player-card-info' },
+          el(
+            'span',
+            { className: 'player-card-name-row' },
+            el('span', { className: 'player-card-name', text: player.name }),
+            player.jersey ? el('span', { className: 'player-card-jersey', text: `#${player.jersey}` }) : null,
+          ),
+          el(
+            'span',
+            { className: 'player-card-meta' },
+            player.flagUrl && /^https?:\/\//i.test(player.flagUrl)
+              ? el('img', {
+                  className: 'player-flag-mini',
+                  src: player.flagUrl,
+                  alt: '',
+                  width: 16,
+                  height: 12,
+                  loading: 'lazy',
+                  decoding: 'async',
+                })
+              : null,
+            el('span', { text: metaParts.join(' · ') || 'Fútbol' }),
+          ),
         ),
+        el('span', { className: 'player-card-chevron', text: '›', 'aria-hidden': 'true' }),
       ),
     );
+  }
+
+  function createPlayerDialogBody(playerSeed, profileState) {
+    const frag = document.createDocumentFragment();
+
+    if (profileState?.loading) {
+      frag.appendChild(createSkeletonFeed(1, 4));
+      return frag;
+    }
+
+    if (profileState?.error || !profileState?.data) {
+      frag.appendChild(
+        createEmptyState({
+          title: 'No se pudo cargar la ficha del jugador',
+          description: 'Verifica tu conexión a internet o intenta nuevamente en unos segundos.',
+          buttons: [
+            {
+              label: 'Reintentar',
+              primary: true,
+              dataset: {
+                action: 'open-player',
+                playerId: playerSeed.id,
+                playerName: playerSeed.name,
+                teamName: playerSeed.teamName || '',
+                forceRefresh: '1',
+              },
+            },
+          ],
+        }),
+      );
+      return frag;
+    }
+
+    const p = profileState.data;
+
+    // 1. Hero del jugador (avatar, nombre, dorsal, posición, club clicable, país)
+    const clubNode = p.team?.id
+      ? el(
+          'button',
+          {
+            type: 'button',
+            className: 'player-hero-club-btn',
+            dataset: {
+              action: 'open-team',
+              teamId: p.team.id,
+              teamName: p.team.name,
+              teamShort: p.team.shortName || p.team.name,
+              teamAbbr: p.team.abbreviation || '',
+              teamLogo: p.team.logo || '',
+              leagueSlug: p.team.leagueSlug || 'all',
+              leagueName: p.team.leagueName || 'Fútbol',
+            },
+          },
+          createCrest(p.team, 22),
+          el('span', { text: p.team.name }),
+        )
+      : null;
+
+    const countryNode = p.citizenship
+      ? el(
+          'span',
+          { className: 'player-hero-country' },
+          p.flagUrl && /^https?:\/\//i.test(p.flagUrl)
+            ? el('img', {
+                className: 'player-flag-mini',
+                src: p.flagUrl,
+                alt: '',
+                width: 18,
+                height: 14,
+                loading: 'lazy',
+                decoding: 'async',
+              })
+            : null,
+          el('span', { text: p.citizenship }),
+        )
+      : null;
+
+    const hero = el(
+      'div',
+      { className: 'player-hero' },
+      createPlayerAvatar(p, 64),
+      el(
+        'div',
+        { className: 'player-hero-info' },
+        el(
+          'div',
+          { className: 'player-hero-badges' },
+          p.position ? el('span', { className: 'player-pos-chip', text: p.position }) : null,
+          p.jersey ? el('span', { className: 'player-jersey-chip', text: `Dorsal #${p.jersey}` }) : null,
+        ),
+        el('div', { className: 'player-hero-links' }, clubNode, countryNode),
+      ),
+    );
+    frag.appendChild(hero);
+
+    // 2. Ficha biométrica / datos personales
+    const bioItems = [];
+    if (p.age) bioItems.push({ label: 'Edad', value: `${p.age} años` });
+    if (p.dob) bioItems.push({ label: 'Nacimiento', value: p.dob });
+    if (p.height) bioItems.push({ label: 'Estatura', value: p.height });
+    if (p.weight) bioItems.push({ label: 'Peso', value: p.weight });
+
+    if (bioItems.length > 0) {
+      frag.appendChild(
+        el(
+          'section',
+          { className: 'detail-block' },
+          el('h3', { className: 'detail-heading', text: 'Datos del jugador' }),
+          el(
+            'div',
+            { className: 'player-stats-grid' },
+            ...bioItems.map((b) =>
+              el(
+                'div',
+                { className: 'player-stat-box' },
+                el('span', { className: 'player-stat-val player-bio-val', text: b.value }),
+                el('span', { className: 'player-stat-lbl', text: b.label }),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 3. Resumen principal de temporada
+    if (p.seasonSummary?.stats?.length > 0) {
+      frag.appendChild(
+        el(
+          'section',
+          { className: 'detail-block' },
+          el('h3', { className: 'detail-heading', text: p.seasonSummary.title || 'Resumen de temporada' }),
+          el(
+            'div',
+            { className: 'player-stats-grid' },
+            ...p.seasonSummary.stats.map((st) =>
+              el(
+                'div',
+                { className: 'player-stat-box' },
+                el('span', { className: 'player-stat-val', text: st.value }),
+                el('span', { className: 'player-stat-lbl', text: st.label }),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 4. Estadísticas detalladas por competición (temporada actual)
+    if (p.competitions?.length > 0) {
+      const compCards = p.competitions.map((comp) => {
+        const metrics = p.isGoalkeeper
+          ? [
+              { lbl: 'TIT', val: comp.starts },
+              { lbl: 'Ataj.', val: comp.saves ?? '0' },
+              { lbl: 'G. Rec.', val: comp.goalsConceded ?? '0' },
+              { lbl: 'TA', val: comp.yellowCards },
+            ]
+          : [
+              { lbl: 'TIT', val: comp.starts },
+              { lbl: 'Goles', val: comp.goals, accent: true },
+              { lbl: 'Asist.', val: comp.assists, accent: true },
+              { lbl: 'Rem.', val: comp.shots },
+              { lbl: 'TA', val: comp.yellowCards },
+            ];
+
+        return el(
+          'li',
+          { className: 'player-comp-row' },
+          el('p', { className: 'player-comp-name', text: comp.name }),
+          el(
+            'div',
+            { className: 'player-comp-metrics' },
+            ...metrics.map((m) =>
+              el(
+                'span',
+                { className: `player-comp-pill${m.accent ? ' is-accent' : ''}` },
+                el('strong', { text: m.val }),
+                el('span', { text: m.lbl }),
+              ),
+            ),
+          ),
+        );
+      });
+
+      frag.appendChild(
+        el(
+          'section',
+          { className: 'detail-block' },
+          el('h3', { className: 'detail-heading', text: 'Estadísticas por competición' }),
+          el('ul', { className: 'player-comp-list' }, ...compCards),
+        ),
+      );
+    }
+
+    // 5. Próximo partido
+    if (p.nextGame?.name) {
+      const whenParts = [];
+      if (p.nextGame.dateKeyLocal) whenParts.push(App.config.formatMediumDate(p.nextGame.dateKeyLocal));
+      if (p.nextGame.timeText) whenParts.push(p.nextGame.timeText);
+      const subParts = [p.nextGame.leagueName, p.nextGame.location].filter(Boolean);
+
+      frag.appendChild(
+        el(
+          'section',
+          { className: 'detail-block' },
+          el('h3', { className: 'detail-heading', text: 'Próximo partido' }),
+          el(
+            'div',
+            { className: 'player-next-card' },
+            el('p', { className: 'player-next-title', text: p.nextGame.name }),
+            whenParts.length ? el('p', { className: 'player-next-when', text: whenParts.join(' · ') }) : null,
+            subParts.length ? el('p', { className: 'player-next-sub', text: subParts.join(' · ') }) : null,
+          ),
+        ),
+      );
+    }
+
+    // 6. Trayectoria de clubes y selecciones
+    if (p.teamHistory?.length > 0) {
+      frag.appendChild(
+        el(
+          'section',
+          { className: 'detail-block' },
+          el('h3', { className: 'detail-heading', text: 'Trayectoria' }),
+          el(
+            'ul',
+            { className: 'player-history-list' },
+            ...p.teamHistory.map((th) =>
+              el(
+                'li',
+                { className: 'player-history-row' },
+                el(
+                  'span',
+                  { className: 'player-history-club' },
+                  createCrest({ logo: th.logo, name: th.name }, 22),
+                  el('span', { className: 'player-history-name', text: th.name }),
+                ),
+                el('span', { className: 'player-history-years', text: th.seasons || '—' }),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return frag;
   }
 
   function createGoogleIconSvg() {
@@ -2481,11 +2837,13 @@
     createSkeletonFeed,
     createLeagueGroup,
     createTeamCard,
+    createPlayerCard,
     createSidebarTeamItem,
     createSidebarLeagueItem,
     createFollowedTeamCard,
     createMatchDialogBody,
     createTeamDialogBody,
+    createPlayerDialogBody,
     createStandingsView,
     createUpcomingRoundsView,
     createLeadersView,

@@ -6,6 +6,7 @@
   const ESPN_SITE_BASE = 'https://site.api.espn.com/apis/site/v2/sports/soccer';
   const ESPN_STANDINGS_BASE = 'https://site.api.espn.com/apis/v2/sports/soccer';
   const ESPN_SEARCH_BASE = 'https://site.web.api.espn.com/apis/common/v3/search';
+  const ESPN_ATHLETE_BASE = 'https://site.web.api.espn.com/apis/common/v3/sports/soccer/athletes';
 
   const TTL_LIVE_MS = 60 * 1000;
   const TTL_STATIC_DAY_MS = 6 * 60 * 60 * 1000;
@@ -14,6 +15,7 @@
   const TTL_SUMMARY_MS = 45 * 1000;
   const TTL_STANDINGS_MS = 15 * 60 * 1000;
   const TTL_LEADERS_MS = 30 * 60 * 1000;
+  const TTL_PLAYER_MS = 15 * 60 * 1000;
 
   let directoryPromise = null;
 
@@ -802,21 +804,37 @@
     const parseCategory = (catName) => {
       const cat = categories.find((c) => c.name === catName);
       const leaders = Array.isArray(cat?.leaders) ? cat.leaders : [];
-      return leaders.slice(0, 20).map((entry, idx) => {
+      return leaders.slice(0, 25).map((entry, idx) => {
         const ath = entry.athlete || {};
         const team = ath.team || {};
         const statMap = new Map(
-          (Array.isArray(ath.statistics) ? ath.statistics : []).map((s) => [s.name, s.displayValue ?? String(s.value ?? 0)]),
+          (Array.isArray(ath.statistics) ? ath.statistics : []).map((s) => [
+            s.name,
+            s.displayValue !== undefined && s.displayValue !== '' ? String(s.displayValue) : String(s.value ?? 0),
+          ]),
         );
+
+        // Respaldo robusto desde shortDisplayValue (ej. "M: 15, G: 21: A: 3") y value
+        const shortStr = String(entry.shortDisplayValue || '');
+        const matchM = shortStr.match(/M:\s*(\d+)/i)?.[1];
+        const matchG = shortStr.match(/G:\s*(\d+)/i)?.[1];
+        const matchA = shortStr.match(/A:\s*(\d+)/i)?.[1];
+        const mainVal = entry.value !== undefined && entry.value !== null ? String(Math.round(Number(entry.value))) : '0';
+
+        const matches = statMap.get('appearances') ?? matchM ?? '—';
+        const goals = statMap.get('totalGoals') ?? matchG ?? (catName === 'goalsLeaders' ? mainVal : '0');
+        const assists = statMap.get('goalAssists') ?? matchA ?? (catName === 'assistsLeaders' ? mainVal : '0');
+
         return {
           rank: idx + 1,
           id: String(ath.id || idx),
           name: ath.displayName || ath.shortName || 'Jugador',
           shortName: ath.shortName || ath.displayName || 'Jugador',
-          matches: statMap.get('appearances') || '—',
-          goals: statMap.get('totalGoals') || (catName === 'goalsLeaders' ? String(entry.value ?? 0) : '0'),
-          assists: statMap.get('goalAssists') || (catName === 'assistsLeaders' ? String(entry.value ?? 0) : '0'),
-          value: String(entry.value ?? '0'),
+          jersey: ath.jersey || '',
+          matches,
+          goals,
+          assists,
+          value: catName === 'goalsLeaders' ? goals : assists,
           team: {
             id: String(team.id || ''),
             name: team.displayName || team.name || '',
@@ -888,11 +906,11 @@
     let extraMatches = [];
 
     if (rawCalendar.length > 0 && typeof rawCalendar[0] === 'string') {
-      // Ligas domésticas: calendar trae las fechas exactas de cada fecha/jornada
+      // Ligas domésticas: calendar trae las fechas exactas de cada fecha/jornada (próximas ~5 semanas)
       const upcomingDateKeys = rawCalendar
         .map((iso) => String(iso).slice(0, 10))
         .filter((dk) => dk >= todayKey)
-        .slice(0, 10);
+        .slice(0, 20);
 
       if (upcomingDateKeys.length > 0) {
         const settled = await Promise.allSettled(
@@ -906,19 +924,45 @@
       }
     } else {
       // Torneos internacionales (Champions, Europa, Libertadores, Sudamericana):
-      // consultar los días cercanos al próximo partido encontrado (o los próximos 12 días)
-      const anchorKey =
-        baseEvents.find((m) => m.dateKeyLocal >= todayKey)?.dateKeyLocal || todayKey;
-      const probeDays = [0, 1, 2, 7, 8, 9, 14, 15];
-      const settled = await Promise.allSettled(
-        probeDays.map((offset) => {
-          const dk = App.config.addDays(anchorKey, offset);
-          return fetchSingleLeagueScoreboard(leagueSlug, App.config.dateKeyToEspn(dk), signal);
-        }),
+      // sus partidos se disputan entre martes y jueves con pausas de 2 a 6 semanas entre jornadas.
+      // Escaneamos hoy + próximos 3 días y todos los mar/mié/jue en los siguientes 60 días.
+      const candidateSet = new Set();
+      for (let offset = 0; offset <= 60; offset += 1) {
+        const dk = App.config.addDays(todayKey, offset);
+        const dow = App.config.parseDateKey(dk).getDay(); // 0=Dom, 2=Mar, 3=Mié, 4=Jue, 6=Sáb
+        if (offset <= 3 || dow === 2 || dow === 3 || dow === 4) {
+          candidateSet.add(dk);
+        }
+      }
+      // Si el calendario trae fecha de inicio de próximas rondas (playoffs, octavos, etc.), incluirla
+      const calEntries = Array.isArray(rawCalendar?.[0]?.entries) ? rawCalendar[0].entries : [];
+      for (const entry of calEntries) {
+        const startDk = String(entry?.startDate || '').slice(0, 10);
+        if (startDk && startDk >= todayKey && diffDays(todayKey, startDk) <= 65) {
+          candidateSet.add(startDk);
+          candidateSet.add(App.config.addDays(startDk, 1));
+          candidateSet.add(App.config.addDays(startDk, 2));
+        }
+      }
+
+      const candidateDates = Array.from(candidateSet).toSorted();
+      const firstWave = candidateDates.slice(0, 14);
+      const secondWave = candidateDates.slice(14, 30);
+
+      const wave1 = await Promise.allSettled(
+        firstWave.map((dk) => fetchSingleLeagueScoreboard(leagueSlug, App.config.dateKeyToEspn(dk), signal)),
       );
-      extraMatches = settled
-        .filter((r) => r.status === 'fulfilled')
-        .flatMap((r) => r.value);
+      extraMatches = wave1.filter((r) => r.status === 'fulfilled').flatMap((r) => r.value);
+
+      // Consultar la segunda ventana (semanas 5 a 8) para mostrar jornadas futuras de Champions / Libertadores
+      if (secondWave.length > 0) {
+        const wave2 = await Promise.allSettled(
+          secondWave.map((dk) => fetchSingleLeagueScoreboard(leagueSlug, App.config.dateKeyToEspn(dk), signal)),
+        );
+        extraMatches = extraMatches.concat(
+          wave2.filter((r) => r.status === 'fulfilled').flatMap((r) => r.value),
+        );
+      }
     }
 
     // Combinar, deduplicar y quedarse con partidos próximos o en juego
@@ -969,7 +1013,7 @@
       } else if (idx === 0 || (idx === 1 && clusters[0].startDate <= App.config.addDays(todayKey, 1))) {
         title = phaseLabel ? `${phaseLabel} · Próxima fecha` : 'Próxima jornada';
       } else {
-        title = phaseLabel ? `${phaseLabel} · ${rangeText}` : `Jornada · ${rangeText}`;
+        title = phaseLabel ? `${phaseLabel} · Fecha ${idx + 1}` : `Jornada ${idx + 1}`;
       }
 
       return {
@@ -1373,6 +1417,252 @@
     return result;
   }
 
+  function translatePlayerPositionFull(rawPos, posName = '') {
+    const combined = `${posName} ${rawPos}`.toLowerCase();
+    if (combined.includes('goalkeeper') || combined.includes('arquero') || combined.includes('portero') || rawPos === 'G' || rawPos === 'GK') {
+      return 'Portero';
+    }
+    if (combined.includes('defender') || combined.includes('defensa') || combined.includes('defensor') || combined.includes('back') || rawPos === 'D') {
+      return 'Defensa';
+    }
+    if (combined.includes('midfield') || combined.includes('mediocamp') || combined.includes('centrocamp') || rawPos === 'M') {
+      return 'Mediocampista';
+    }
+    if (combined.includes('forward') || combined.includes('striker') || combined.includes('atacante') || combined.includes('delantero') || combined.includes('winger') || rawPos === 'F') {
+      return 'Delantero';
+    }
+    return posName || rawPos || 'Jugador';
+  }
+
+  async function searchPlayersGlobal(query, options = {}) {
+    const { signal } = options;
+    const clean = query.trim();
+    const normQuery = App.config.normalizeText(clean);
+    if (!normQuery) return [];
+
+    const remoteUrl = new URL(ESPN_SEARCH_BASE);
+    remoteUrl.searchParams.set('query', clean);
+    remoteUrl.searchParams.set('limit', '18');
+    remoteUrl.searchParams.set('type', 'player');
+    remoteUrl.searchParams.set('sport', 'soccer');
+
+    const data = await fetchJson(remoteUrl.toString(), { timeoutMs: 7500, signal });
+    const items = Array.isArray(data?.items)
+      ? data.items
+      : Array.isArray(data?.results)
+        ? data.results.flatMap((g) => g?.contents || [])
+        : [];
+
+    const byId = new Map();
+    for (const item of items) {
+      const sport = String(item?.sport || '').toLowerCase();
+      const uid = String(item?.uid || '');
+      if (sport !== 'soccer' && !uid.startsWith('s:600~')) continue;
+      const id = String(item?.id || '');
+      if (!id || id === 'undefined' || byId.has(id)) continue;
+
+      const teamRel = Array.isArray(item.teamRelationships) ? item.teamRelationships[0]?.core : null;
+      const leagueRel = Array.isArray(item.leagueRelationships) ? item.leagueRelationships[0] : null;
+      const rawSlug =
+        item.defaultLeagueSlug ||
+        (typeof item.league === 'string' ? item.league : '') ||
+        leagueRel?.core?.slug ||
+        'all';
+      const curated = App.config.LEAGUE_MAP.get(rawSlug);
+      const leagueName = curated?.name || leagueRel?.displayName || App.config.formatLeagueSlugLabel(rawSlug);
+
+      const posRaw = typeof item.position === 'string' ? item.position : item.position?.abbreviation || '';
+      const posName = typeof item.position === 'object' ? item.position?.displayName || item.position?.name || '' : '';
+
+      byId.set(id, {
+        id,
+        name: item.displayName || item.shortName || 'Jugador',
+        shortName: item.shortName || item.displayName || 'Jugador',
+        jersey: item.jersey || '',
+        position: translatePlayerPositionFull(posRaw, posName),
+        country: item.flag?.alt || item.citizenshipCountry?.abbreviation || '',
+        flagUrl: item.flag?.href || '',
+        headshot: item.images?.[0]?.url || item.headshot?.href || '',
+        isActive: item.isActive !== false && !item.isRetired,
+        leagueSlug: rawSlug,
+        leagueName,
+        team: teamRel?.id
+          ? {
+              id: String(teamRel.id),
+              name: teamRel.displayName || teamRel.name || '',
+              shortName: teamRel.shortDisplayName || teamRel.displayName || teamRel.name || '',
+              abbreviation: teamRel.abbreviation || '',
+              logo: extractLogo(teamRel),
+              leagueSlug: rawSlug,
+              leagueName,
+            }
+          : null,
+      });
+    }
+
+    // Conservar el orden de relevancia de ESPN (estrellas más buscadas primero), priorizando activos
+    return Array.from(byId.values()).toSorted((a, b) => {
+      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+      return 0;
+    });
+  }
+
+  async function fetchPlayerProfile(playerId, options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const idStr = String(playerId || '').trim();
+    if (!idStr) throw new Error('Jugador no válido.');
+
+    const cacheKey = `player:${idStr}`;
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return cached;
+    }
+
+    const qs = '?lang=es&region=es';
+    const [baseRes, ovRes, bioRes] = await Promise.allSettled([
+      fetchJson(`${ESPN_ATHLETE_BASE}/${idStr}${qs}`, { timeoutMs: 8500, signal }),
+      fetchJson(`${ESPN_ATHLETE_BASE}/${idStr}/overview${qs}`, { timeoutMs: 8500, signal }),
+      fetchJson(`${ESPN_ATHLETE_BASE}/${idStr}/bio${qs}`, { timeoutMs: 8500, signal }),
+    ]);
+
+    const baseData = baseRes.status === 'fulfilled' ? baseRes.value : null;
+    const ovData = ovRes.status === 'fulfilled' ? ovRes.value : null;
+    const bioData = bioRes.status === 'fulfilled' ? bioRes.value : null;
+
+    if (!baseData?.athlete) {
+      throw new Error('No se encontró información detallada para este jugador.');
+    }
+
+    const ath = baseData.athlete;
+    const rawTeam = ath.team || {};
+    const leagueSlug = baseData?.league?.slug || ath.league?.slug || 'all';
+    const curatedLeague = App.config.LEAGUE_MAP.get(leagueSlug);
+    const leagueName = curatedLeague?.name || baseData?.league?.name || App.config.formatLeagueSlugLabel(leagueSlug);
+
+    const posObj = ath.position || {};
+    const position = translatePlayerPositionFull(posObj.abbreviation || '', posObj.displayName || posObj.name || '');
+
+    // Resumen principal de temporada (statsSummary)
+    const summaryLabelMap = {
+      'starts-subIns': 'Partidos (Sup.)',
+      appearances: 'Partidos',
+      starts: 'Titularidades',
+      totalGoals: 'Goles',
+      goalAssists: 'Asistencias',
+      totalShots: 'Remates',
+      shotsOnTarget: 'Al arco',
+      yellowCards: 'Amarillas',
+      redCards: 'Rojas',
+      saves: 'Atajadas',
+      goalsConceded: 'Goles rec.',
+      cleanSheet: 'Arco en 0',
+      foulsCommitted: 'Faltas',
+    };
+
+    const seasonSummary = {
+      title: ath.statsSummary?.displayName || 'Resumen de temporada',
+      stats: (Array.isArray(ath.statsSummary?.statistics) ? ath.statsSummary.statistics : [])
+        .slice(0, 6)
+        .map((s) => ({
+          key: s.name || '',
+          label: summaryLabelMap[s.name] || s.displayName || s.shortDisplayName || s.abbreviation || '',
+          value: s.displayValue !== undefined && s.displayValue !== '' ? String(s.displayValue) : String(s.value ?? '0'),
+        }))
+        .filter((s) => s.label),
+    };
+
+    // Desglose por competición (overview.statistics.splits)
+    const statNames = Array.isArray(ovData?.statistics?.names) ? ovData.statistics.names : [];
+    const idxOf = (n) => statNames.indexOf(n);
+    const idxStarts = idxOf('starts');
+    const idxGoals = idxOf('totalGoals');
+    const idxAssists = idxOf('goalAssists');
+    const idxShots = idxOf('totalShots');
+    const idxTarget = idxOf('shotsOnTarget');
+    const idxYellow = idxOf('yellowCards');
+    const idxRed = idxOf('redCards');
+    const idxSaves = idxOf('saves');
+    const idxConceded = idxOf('goalsConceded');
+
+    const rawSplits = Array.isArray(ovData?.statistics?.splits) ? ovData.statistics.splits : [];
+    const competitions = rawSplits
+      .map((sp) => {
+        const vals = Array.isArray(sp.stats) ? sp.stats : [];
+        const pick = (i) => (i >= 0 && vals[i] !== undefined ? String(vals[i]) : '0');
+        return {
+          name: sp.displayName || 'Competición',
+          leagueSlug: sp.leagueSlug || '',
+          starts: pick(idxStarts),
+          goals: pick(idxGoals),
+          assists: pick(idxAssists),
+          shots: pick(idxShots),
+          shotsOnTarget: pick(idxTarget),
+          yellowCards: pick(idxYellow),
+          redCards: pick(idxRed),
+          saves: idxSaves >= 0 ? pick(idxSaves) : null,
+          goalsConceded: idxConceded >= 0 ? pick(idxConceded) : null,
+        };
+      })
+      .filter((c) => Number(c.starts) > 0 || Number(c.goals) > 0 || Number(c.assists) > 0 || Number(c.saves || 0) > 0);
+
+    // Próximo partido del equipo del jugador
+    const rawNextEvent = ovData?.nextGame?.league?.events?.[0] || null;
+    const nextGame = rawNextEvent
+      ? {
+          id: String(rawNextEvent.id || ''),
+          name: rawNextEvent.name || rawNextEvent.shortName || '',
+          dateIso: rawNextEvent.date || '',
+          dateKeyLocal: App.config.isoToLocalDateKey(rawNextEvent.date),
+          timeText: rawNextEvent.date ? App.config.formatKickoffTime(rawNextEvent.date) : '',
+          leagueName: ovData?.nextGame?.league?.name || rawNextEvent.seasonName || '',
+          location: rawNextEvent.location || '',
+        }
+      : null;
+
+    // Trayectoria de clubes y selecciones
+    const teamHistory = (Array.isArray(bioData?.teamHistory) ? bioData.teamHistory : []).map((th) => ({
+      id: String(th.id || ''),
+      name: th.displayName || th.name || 'Club',
+      seasons: String(th.seasons || '').replace(/CURRENT/gi, 'ACTUAL'),
+      logo: th.logo || '',
+    }));
+
+    const profile = {
+      id: String(ath.id || idStr),
+      name: ath.displayName || ath.fullName || 'Jugador',
+      fullName: ath.fullName || ath.displayName || 'Jugador',
+      jersey: ath.jersey || ath.displayJersey || '',
+      age: ath.age ? Number(ath.age) : null,
+      dob: ath.displayDOB || '',
+      height: ath.displayHeight || '',
+      weight: ath.displayWeight || '',
+      citizenship: ath.citizenship || ath.flag?.alt || '',
+      flagUrl: ath.flag?.href || '',
+      position,
+      isGoalkeeper: position === 'Portero',
+      headshot: ath.headshot?.href || '',
+      active: ath.active !== false,
+      team: rawTeam?.id
+        ? {
+            id: String(rawTeam.id),
+            name: rawTeam.displayName || rawTeam.name || '',
+            shortName: rawTeam.shortDisplayName || rawTeam.displayName || rawTeam.name || '',
+            abbreviation: rawTeam.abbreviation || '',
+            logo: extractLogo(rawTeam),
+            leagueSlug,
+            leagueName,
+          }
+        : null,
+      seasonSummary,
+      competitions,
+      nextGame,
+      teamHistory,
+    };
+
+    App.storage.cacheSet(cacheKey, profile, TTL_PLAYER_MS);
+    return profile;
+  }
+
   App.api = {
     fetchMatchesForDate,
     fetchRecentResults,
@@ -1383,6 +1673,8 @@
     fetchLeagueTeams,
     loadTeamDirectory,
     searchTeamsGlobal,
+    searchPlayersGlobal,
+    fetchPlayerProfile,
     fetchTeamSchedule,
   };
 })();
