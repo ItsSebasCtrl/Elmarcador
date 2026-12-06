@@ -19,7 +19,9 @@
   let pushTimer = null;
   let isApplyingRemote = false;
   let hasRemoteDoc = false;
+  let pendingExplicitSignIn = false;
   let lastAppliedSig = '';
+  const MERGE_FLAG_KEY = 'elmarcador:merge-on-signin';
   let currentUser = null;
   let currentStatus = 'idle'; // 'idle' | 'connecting' | 'synced' | 'error' | 'unauthorized' | 'unsupported'
   let onAuthChangeCb = null;
@@ -227,6 +229,58 @@
     }
   }
 
+  function consumeMergeFlag() {
+    let fromSession = false;
+    try {
+      fromSession = sessionStorage.getItem(MERGE_FLAG_KEY) === '1';
+      if (fromSession) sessionStorage.removeItem(MERGE_FLAG_KEY);
+    } catch {
+      // Ignorar si sessionStorage está restringido
+    }
+    const shouldMerge = pendingExplicitSignIn || fromSession;
+    pendingExplicitSignIn = false;
+    return shouldMerge;
+  }
+
+  function mergeLocalIntoCloudData(localData, cloudData) {
+    const validSlugs = new Set(App.config.LEAGUES.map((l) => l.slug));
+
+    const teamMap = new Map();
+    for (const t of [...(cloudData.teams || []), ...(localData.teams || [])]) {
+      if (!t || !t.id || !t.name) continue;
+      const idStr = String(t.id);
+      if (!teamMap.has(idStr) && teamMap.size < 40) {
+        teamMap.set(idStr, sanitizeTeamForCloud(t));
+      }
+    }
+
+    const favSet = new Set();
+    for (const s of [...(cloudData.favoriteLeagues || []), ...(localData.favoriteLeagues || [])]) {
+      if (validSlugs.has(s) && favSet.size < 20) favSet.add(s);
+    }
+
+    const merged = {
+      version: 1,
+      teams: Array.from(teamMap.values()),
+      favoriteLeagues: Array.from(favSet),
+      enabledLeagues:
+        Array.isArray(cloudData.enabledLeagues) && cloudData.enabledLeagues.length > 0
+          ? cloudData.enabledLeagues
+          : localData.enabledLeagues,
+      leagueOrder:
+        Array.isArray(cloudData.leagueOrder) && cloudData.leagueOrder.length > 0
+          ? cloudData.leagueOrder
+          : localData.leagueOrder,
+      alertsEnabled: Boolean(cloudData.alertsEnabled),
+      alertSound: cloudData.alertSound !== undefined ? Boolean(cloudData.alertSound) : true,
+      alertScope: cloudData.alertScope === 'all' ? 'all' : 'following',
+    };
+
+    const cloudSig = computeDataSignature(cloudData);
+    const mergedSig = computeDataSignature(merged);
+    return { merged, addedLocalItems: mergedSig !== cloudSig };
+  }
+
   async function bootstrapAndListenForUser(ctx, firebaseUser) {
     stopRealtimeListener();
     setStatus('connecting');
@@ -234,6 +288,7 @@
     const { db, fsMod } = ctx;
     const uid = firebaseUser.uid;
     const ref = fsMod.doc(db, 'users', uid);
+    const shouldMergeLocal = consumeMergeFlag();
 
     try {
       const snap = await fsMod.getDoc(ref);
@@ -243,12 +298,29 @@
 
       if (snap.exists()) {
         hasRemoteDoc = true;
-        const data = snap.data();
-        const changed = applyCloudDocumentLocally(data);
+        const cloudData = snap.data();
+        let effectiveData = cloudData;
+
+        // Solo al iniciar sesión explícitamente en un dispositivo con favoritos locales previos:
+        // fusionar favoritos locales + nube para no perder ningún equipo o liga marcada antes de entrar
+        if (shouldMergeLocal) {
+          const localData = buildProfileData();
+          const { merged, addedLocalItems } = mergeLocalIntoCloudData(localData, cloudData);
+          if (addedLocalItems) {
+            await fsMod.updateDoc(ref, {
+              ...merged,
+              updatedBy: uid,
+              updatedAt: fsMod.serverTimestamp(),
+            });
+            effectiveData = merged;
+          }
+        }
+
+        const changed = applyCloudDocumentLocally(effectiveData);
         if (changed && onRemoteChangeCb) {
           onRemoteChangeCb({
-            teamsCount: (data.teams || []).length,
-            favLeaguesCount: (data.favoriteLeagues || []).length,
+            teamsCount: (effectiveData.teams || []).length,
+            favLeaguesCount: (effectiveData.favoriteLeagues || []).length,
             initial: true,
           });
         }
@@ -309,6 +381,7 @@
     }
 
     setStatus('connecting');
+    pendingExplicitSignIn = true;
     const ctx = await ensureFirebase();
     const provider = new ctx.authMod.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
@@ -319,13 +392,20 @@
     } catch (err) {
       const code = err?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        pendingExplicitSignIn = false;
         setStatus(currentUser ? 'synced' : 'idle');
         return { cancelled: true };
       }
       if (code === 'auth/popup-blocked') {
+        try {
+          sessionStorage.setItem(MERGE_FLAG_KEY, '1');
+        } catch {
+          // Ignorar si sessionStorage no está disponible
+        }
         await ctx.authMod.signInWithRedirect(ctx.auth, provider);
         return { redirected: true };
       }
+      pendingExplicitSignIn = false;
       setStatus('error');
       throw new Error(mapAuthError(err), { cause: err });
     }

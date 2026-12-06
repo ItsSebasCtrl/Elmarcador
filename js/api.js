@@ -378,11 +378,13 @@
   }
 
   async function fetchMatchSummary(leagueSlug, matchId, options = {}) {
-    const { signal } = options;
+    const { forceRefresh = false, signal } = options;
     const slug = leagueSlug && leagueSlug !== 'featured' && leagueSlug !== 'global' ? leagueSlug : 'all';
     const cacheKey = `summary:${slug}:${matchId}`;
-    const cached = App.storage.cacheGet(cacheKey);
-    if (cached) return cached;
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return cached;
+    }
 
     const url = new URL(`${ESPN_SITE_BASE}/${slug}/summary`);
     url.searchParams.set('event', String(matchId));
@@ -924,38 +926,53 @@
       }
     } else {
       // Torneos internacionales (Champions, Europa, Libertadores, Sudamericana):
-      // sus partidos se disputan entre martes y jueves con pausas de 2 a 6 semanas entre jornadas.
-      // Escaneamos hoy + próximos 3 días y todos los mar/mié/jue en los siguientes 60 días.
+      // consultar los días típicos de jornada por competición para minimizar peticiones.
+      const isUcl = leagueSlug === 'uefa.champions';
+      const isUel = leagueSlug === 'uefa.europa';
+      const targetDows = isUcl ? [2, 3] : isUel ? [4] : [2, 3, 4];
+
       const candidateSet = new Set();
       for (let offset = 0; offset <= 60; offset += 1) {
         const dk = App.config.addDays(todayKey, offset);
-        const dow = App.config.parseDateKey(dk).getDay(); // 0=Dom, 2=Mar, 3=Mié, 4=Jue, 6=Sáb
-        if (offset <= 3 || dow === 2 || dow === 3 || dow === 4) {
+        const dow = App.config.parseDateKey(dk).getDay();
+        if (offset <= 2 || targetDows.includes(dow)) {
           candidateSet.add(dk);
         }
       }
-      // Si el calendario trae fecha de inicio de próximas rondas (playoffs, octavos, etc.), incluirla
+      // Incluir fechas de inicio de rondas futuras si vienen en calendar
       const calEntries = Array.isArray(rawCalendar?.[0]?.entries) ? rawCalendar[0].entries : [];
       for (const entry of calEntries) {
         const startDk = String(entry?.startDate || '').slice(0, 10);
         if (startDk && startDk >= todayKey && diffDays(todayKey, startDk) <= 65) {
           candidateSet.add(startDk);
           candidateSet.add(App.config.addDays(startDk, 1));
-          candidateSet.add(App.config.addDays(startDk, 2));
         }
       }
 
       const candidateDates = Array.from(candidateSet).toSorted();
-      const firstWave = candidateDates.slice(0, 14);
-      const secondWave = candidateDates.slice(14, 30);
+      const firstWave = candidateDates.slice(0, 10);
+      const secondWave = candidateDates.slice(10, 22);
 
       const wave1 = await Promise.allSettled(
         firstWave.map((dk) => fetchSingleLeagueScoreboard(leagueSlug, App.config.dateKeyToEspn(dk), signal)),
       );
       extraMatches = wave1.filter((r) => r.status === 'fulfilled').flatMap((r) => r.value);
 
-      // Consultar la segunda ventana (semanas 5 a 8) para mostrar jornadas futuras de Champions / Libertadores
-      if (secondWave.length > 0) {
+      // Contar cuántas jornadas distintas ya encontramos antes de consultar semanas 5-8
+      const distinctDatesWave1 = new Set(
+        [...baseEvents, ...extraMatches]
+          .filter((m) => m && (m.state === 'pre' || m.state === 'in'))
+          .map((m) => m.dateKeyLocal),
+      );
+      const sortedWave1Dates = Array.from(distinctDatesWave1).toSorted();
+      let wave1Clusters = 0;
+      let prevDate = null;
+      for (const dk of sortedWave1Dates) {
+        if (!prevDate || diffDays(prevDate, dk) > 3) wave1Clusters += 1;
+        prevDate = dk;
+      }
+
+      if (secondWave.length > 0 && wave1Clusters < 2) {
         const wave2 = await Promise.allSettled(
           secondWave.map((dk) => fetchSingleLeagueScoreboard(leagueSlug, App.config.dateKeyToEspn(dk), signal)),
         );

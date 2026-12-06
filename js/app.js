@@ -405,6 +405,21 @@
       );
     }
 
+    // Selector compacto de calendario integrado en la tira de fechas para móvil
+    buttons.push(
+      App.dom.el(
+        'label',
+        {
+          htmlFor: 'match-date-input',
+          className: 'quick-date-btn quick-date-calendar-btn',
+          ariaLabel: 'Elegir otra fecha en el calendario',
+          dataset: { action: 'open-date-picker' },
+        },
+        App.dom.el('span', { className: 'quick-date-label', text: 'Fecha' }),
+        App.dom.el('span', { className: 'quick-date-sub', text: App.config.formatShortDate(state.selectedDate) }),
+      ),
+    );
+
     ui.quickDates.replaceChildren(...buttons);
     ui.dateInput.value = state.selectedDate;
   }
@@ -479,9 +494,11 @@
       ui.matchesSubtitle.textContent = state.recentRangeMode
         ? 'Encuentros finalizados en los últimos 7 días en tus ligas seleccionadas'
         : `Resultados del ${App.config.formatLongDate(state.selectedDate)}`;
+    } else if (state.selectedDate === todayKey) {
+      ui.matchesHeading.textContent = 'Partidos del día';
+      ui.matchesSubtitle.textContent = 'Marcadores en vivo y horarios en tu hora local';
     } else {
-      ui.matchesHeading.textContent =
-        state.selectedDate === todayKey ? 'Partidos del día' : 'Agenda de partidos';
+      ui.matchesHeading.textContent = 'Agenda de partidos';
       ui.matchesSubtitle.textContent = `${App.config.formatLongDate(state.selectedDate)} · Hora local`;
     }
   }
@@ -1291,7 +1308,9 @@
       ensureFollowedSchedulesLoaded();
     } else if (viewName === 'search') {
       renderSearchView();
-      ui.pageSearchInput.focus();
+      if (window.innerWidth >= 640) {
+        ui.pageSearchInput.focus();
+      }
     }
   }
 
@@ -1309,39 +1328,64 @@
     );
   }
 
-  async function openMatchModal(matchId) {
-    const match = state.matchesById.get(String(matchId));
+  function registerScheduleMatches(scheduleData) {
+    if (!scheduleData) return;
+    for (const list of [scheduleData.pastMatches, scheduleData.liveMatches, scheduleData.upcomingMatches]) {
+      for (const m of list || []) {
+        if (m?.id) state.matchesById.set(String(m.id), m);
+      }
+    }
+  }
+
+  async function openMatchModal(matchId, options = {}) {
+    const { preserveTab = false, forceRefresh = false } = options;
+    const idStr = String(matchId);
+    const match =
+      state.matchesById.get(idStr) ||
+      (state.activeMatchDialog?.match?.id === idStr ? state.activeMatchDialog.match : null);
     if (!match) return;
+
+    if (ui.teamDialog?.open) {
+      ui.teamDialog.close();
+    }
 
     ui.matchDialogLeague.textContent = `${match.leagueName} · ${match.leagueRegion}`;
     ui.matchDialogTitle.textContent = `${match.home.shortName} vs ${match.away.shortName}`;
 
+    const isSameOpen = preserveTab && state.activeMatchDialog?.match?.id === idStr;
     state.activeMatchDialog = {
       match,
-      summaryState: { loading: !match.isDemo, error: null, data: null },
-      activeTab: 'summary',
-      selectedPlayerKey: null,
-      commentaryFilter: 'all',
+      summaryState: isSameOpen
+        ? state.activeMatchDialog.summaryState
+        : { loading: !match.isDemo, error: null, data: null },
+      activeTab: isSameOpen ? state.activeMatchDialog.activeTab : 'summary',
+      selectedPlayerKey: isSameOpen ? state.activeMatchDialog.selectedPlayerKey : null,
+      commentaryFilter: isSameOpen ? state.activeMatchDialog.commentaryFilter : 'all',
     };
 
     renderActiveMatchDialog();
-    ui.matchDialog.showModal();
+    if (!ui.matchDialog.open) {
+      ui.matchDialog.showModal();
+    }
 
     if (match.isDemo) return;
 
     try {
-      const summary = await App.api.fetchMatchSummary(match.leagueSlug, match.id);
+      const summary = await App.api.fetchMatchSummary(match.leagueSlug, match.id, { forceRefresh });
       if (state.activeMatchDialog?.match.id !== match.id) return;
       state.activeMatchDialog.summaryState = { loading: false, error: null, data: summary };
       renderActiveMatchDialog();
     } catch (err) {
       if (state.activeMatchDialog?.match.id !== match.id) return;
-      state.activeMatchDialog.summaryState = { loading: false, error: err, data: null };
-      renderActiveMatchDialog();
+      if (!isSameOpen || !state.activeMatchDialog.summaryState?.data) {
+        state.activeMatchDialog.summaryState = { loading: false, error: err, data: null };
+        renderActiveMatchDialog();
+      }
     }
   }
 
-  async function openTeamModal(team) {
+  async function openTeamModal(team, options = {}) {
+    const { forceRefresh = false } = options;
     if (ui.matchDialog.open) {
       ui.matchDialog.close();
     }
@@ -1352,7 +1396,7 @@
     ui.teamDialogLeague.textContent = team.leagueName || 'Fútbol';
     ui.teamDialogTitle.textContent = team.name;
 
-    const existing = state.scheduleCache.get(String(team.id));
+    const existing = forceRefresh ? null : state.scheduleCache.get(String(team.id));
     const initialScheduleState = existing?.data
       ? existing
       : { loading: true, error: null, data: null };
@@ -1362,12 +1406,18 @@
     ui.teamDialogBody.replaceChildren(
       App.dom.createTeamDialogBody(team, initialScheduleState, App.storage.isTeamFollowed(team.id)),
     );
-    ui.teamDialog.showModal();
+    if (!ui.teamDialog.open) {
+      ui.teamDialog.showModal();
+    }
 
-    if (existing?.data) return;
+    if (existing?.data) {
+      registerScheduleMatches(existing.data);
+      return;
+    }
 
     try {
-      const data = await App.api.fetchTeamSchedule(team.id, team.leagueSlug);
+      const data = await App.api.fetchTeamSchedule(team.id, team.leagueSlug, { forceRefresh });
+      registerScheduleMatches(data);
       const loadedState = { loading: false, error: null, data };
       state.scheduleCache.set(String(team.id), loadedState);
       if (state.activeTeamDialog?.team.id !== team.id) return;
@@ -1685,6 +1735,22 @@
       case 'toggle-favorite-league':
         handleToggleFavoriteLeague(actionTarget.dataset.leagueSlug, actionTarget.dataset.leagueName);
         break;
+      case 'open-date-picker': {
+        if (ui.dateInput) {
+          try {
+            if (typeof ui.dateInput.showPicker === 'function') {
+              ui.dateInput.showPicker();
+            } else {
+              ui.dateInput.focus();
+              ui.dateInput.click();
+            }
+          } catch {
+            ui.dateInput.focus();
+            ui.dateInput.click();
+          }
+        }
+        break;
+      }
       case 'jump-league-upcoming': {
         const slug = actionTarget.dataset.leagueSlug;
         if (slug && App.config.LEAGUE_MAP.has(slug)) {
@@ -1984,13 +2050,19 @@
 
   function startLiveAutoRefresh() {
     if (state.liveIntervalId) clearInterval(state.liveIntervalId);
-    state.liveIntervalId = setInterval(() => {
+    state.liveIntervalId = setInterval(async () => {
       if (document.visibilityState !== 'visible') return;
-      if (state.demoMode || state.activeView !== 'today') return;
-      if (state.selectedDate !== App.config.getTodayKey()) return;
-      const hasLiveOrAlerts = state.matches.some((m) => m.state === 'in') || state.preferences.alertsEnabled;
-      if (hasLiveOrAlerts) {
-        loadMatches({ forceRefresh: true, silent: true, checkAlerts: true });
+      if (state.demoMode) return;
+
+      if (state.activeView === 'today' && state.selectedDate === App.config.getTodayKey()) {
+        const hasLiveOrAlerts = state.matches.some((m) => m.state === 'in') || state.preferences.alertsEnabled;
+        if (hasLiveOrAlerts) {
+          await loadMatches({ forceRefresh: true, silent: true, checkAlerts: true });
+        }
+      }
+
+      if (ui.matchDialog.open && state.activeMatchDialog?.match?.state === 'in') {
+        openMatchModal(state.activeMatchDialog.match.id, { preserveTab: true, forceRefresh: true });
       }
     }, 60 * 1000);
   }
@@ -2070,8 +2142,8 @@
     });
   }
 
-  async function refreshMatchesOnly({ silentToast = false } = {}) {
-    if (ui.refreshBtn) {
+  async function refreshMatchesOnly({ silentToast = false, silentLoading = false } = {}) {
+    if (ui.refreshBtn && !silentLoading) {
       ui.refreshBtn.classList.add('is-spinning');
       ui.refreshBtn.disabled = true;
     }
@@ -2092,7 +2164,7 @@
 
     try {
       if (state.activeView === 'today' || state.activeView === 'results') {
-        await loadMatches({ forceRefresh: true, checkAlerts: true });
+        await loadMatches({ forceRefresh: true, silent: silentLoading, checkAlerts: true });
       } else if (state.activeView === 'standings') {
         await loadStandings({ forceRefresh: true });
       } else if (state.activeView === 'following') {
@@ -2102,10 +2174,10 @@
       }
 
       if (ui.matchDialog.open && state.activeMatchDialog?.match?.id) {
-        openMatchModal(state.activeMatchDialog.match.id);
+        openMatchModal(state.activeMatchDialog.match.id, { preserveTab: true, forceRefresh: true });
       }
       if (ui.teamDialog.open && state.activeTeamDialog?.team?.id) {
-        openTeamModal(state.activeTeamDialog.team);
+        openTeamModal(state.activeTeamDialog.team, { forceRefresh: true });
       }
       if (ui.playerDialog.open && state.activePlayerDialog?.playerSeed?.id) {
         openPlayerModal(state.activePlayerDialog.playerSeed, { forceRefresh: true });
@@ -2127,12 +2199,14 @@
     ui.settingsDialog.addEventListener('change', handleSettingsChange);
     ui.matchDialog.addEventListener('keydown', handleMatchTabKeydown);
 
-    ui.brandHome.addEventListener('click', (event) => {
+    const goHome = (event) => {
       event.preventDefault();
       state.selectedLeague = 'featured';
       renderLeagueFilters();
       switchView('today');
-    });
+    };
+    ui.brandHome.addEventListener('click', goHome);
+    ui.brandHomeMobile?.addEventListener('click', goHome);
 
     ui.themeToggle.addEventListener('click', toggleTheme);
     ui.settingsBtn.addEventListener('click', openSettingsModal);
@@ -2146,21 +2220,21 @@
 
     ui.refreshBtn.addEventListener('click', () => refreshMatchesOnly());
 
-    // Al volver a abrir la app desde segundo plano (móvil/PWA), recargar solo partidos sin tocar la cuenta
+    // Al volver a abrir la app desde segundo plano (móvil/PWA), recargar silenciosamente sin parpadear
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         lastHiddenAt = Date.now();
         return;
       }
-      if (document.visibilityState === 'visible' && lastHiddenAt > 0 && Date.now() - lastHiddenAt >= 10000) {
+      if (document.visibilityState === 'visible' && lastHiddenAt > 0 && Date.now() - lastHiddenAt >= 30000) {
         lastHiddenAt = 0;
-        refreshMatchesOnly({ silentToast: true });
+        refreshMatchesOnly({ silentToast: true, silentLoading: true });
       }
     });
 
     window.addEventListener('pageshow', (event) => {
       if (event.persisted) {
-        refreshMatchesOnly({ silentToast: true });
+        refreshMatchesOnly({ silentToast: true, silentLoading: true });
       }
     });
 
@@ -2284,6 +2358,7 @@
     ui.refreshBtn = document.getElementById('refresh-btn');
     ui.themeToggle = document.getElementById('theme-toggle');
     ui.brandHome = document.getElementById('brand-home');
+    ui.brandHomeMobile = document.getElementById('brand-home-mobile');
     ui.headerSearchForm = document.getElementById('header-search-form');
     ui.headerSearchInput = document.getElementById('header-search-input');
     ui.navTabs = Array.from(document.querySelectorAll('.nav-tab'));

@@ -1637,16 +1637,24 @@
 
         return el(
           'li',
-          { className: 'schedule-item' },
-          el('span', { className: 'schedule-date', text: App.config.formatShortDate(m.dateKeyLocal) }),
+          { className: 'schedule-item-li' },
           el(
-            'div',
-            { className: 'schedule-matchup' },
-            el('span', { className: 'schedule-side', text: isHome ? 'LOC' : 'VIS' }),
-            createCrest(opp, 20),
-            el('span', { className: 'schedule-opponent', text: opp.name }),
+            'button',
+            {
+              type: 'button',
+              className: 'schedule-item schedule-item-btn',
+              dataset: { action: 'open-match', matchId: m.id },
+            },
+            el('span', { className: 'schedule-date', text: App.config.formatShortDate(m.dateKeyLocal) }),
+            el(
+              'span',
+              { className: 'schedule-matchup' },
+              el('span', { className: 'schedule-side', text: isHome ? 'LOC' : 'VIS' }),
+              createCrest(opp, 20),
+              el('span', { className: 'schedule-opponent', text: opp.name }),
+            ),
+            el('span', { className: 'schedule-result' }, ...rightNodes),
           ),
-          el('div', { className: 'schedule-result' }, ...rightNodes),
         );
       }),
     );
