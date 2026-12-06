@@ -22,7 +22,9 @@
     lineupMode: 'pitch', // 'pitch' | 'list'
     standingsLeague:
       App.storage.getFavoriteLeagues()[0] || initialPrefs.enabledLeagues[0] || 'esp.1',
+    standingsMode: 'table', // 'table' | 'scorers' | 'assists'
     standingsData: null,
+    leadersData: null,
     standingsLoading: false,
     standingsError: null,
     followedTeams: App.storage.getFollowedTeams(),
@@ -671,12 +673,27 @@
     ui.standingsLeagueFilters.replaceChildren(...nodes);
   }
 
+  function renderStandingsModeToggle() {
+    if (!ui.standingsModeToggle) return;
+    ui.standingsModeToggle.querySelectorAll('[data-standings-mode]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.dataset.standingsMode === state.standingsMode ? 'true' : 'false');
+    });
+  }
+
   function renderStandingsView() {
     renderStandingsLeagueFilters();
+    renderStandingsModeToggle();
     const meta = App.config.LEAGUE_MAP.get(state.standingsLeague);
+    const modeLabel =
+      state.standingsMode === 'scorers'
+        ? 'Máximos goleadores'
+        : state.standingsMode === 'assists'
+          ? 'Máximos asistidores'
+          : 'Tabla de posiciones';
+
     ui.standingsSubtitle.textContent = meta
-      ? `${meta.name} (${meta.region}) · Pulsa cualquier club para ver su historial y próximos partidos.`
-      : 'Clasificación actualizada por competición.';
+      ? `${modeLabel} · ${meta.name} (${meta.region})`
+      : 'Clasificación, máximos goleadores y asistidores por competición.';
 
     if (state.standingsLoading) {
       ui.standingsContainer.replaceChildren(App.dom.createSkeletonFeed(1, 6));
@@ -686,7 +703,7 @@
     if (state.standingsError) {
       ui.standingsContainer.replaceChildren(
         App.dom.createEmptyState({
-          title: 'No se pudo cargar la tabla de posiciones',
+          title: 'No se pudieron cargar los datos de esta liga',
           description: 'Verifica tu conexión o intenta con otra competición.',
           buttons: [{ label: 'Reintentar', primary: true, dataset: { action: 'retry-standings' } }],
         }),
@@ -694,22 +711,49 @@
       return;
     }
 
-    if (!state.standingsData || state.standingsData.groups.length === 0) {
+    const isFav = getFavoriteLeagueSet().has(state.standingsLeague);
+
+    if (state.standingsMode === 'table') {
+      if (!state.standingsData || state.standingsData.groups.length === 0) {
+        ui.standingsContainer.replaceChildren(
+          App.dom.createEmptyState({
+            title: 'Sin tabla disponible en este momento',
+            description: 'Esta competición aún no tiene fase de tabla activa o se encuentra entre temporadas.',
+          }),
+        );
+        return;
+      }
+
+      ui.standingsContainer.replaceChildren(
+        App.dom.createStandingsView(state.standingsData, getFollowedIdSet(), isFav),
+      );
+      return;
+    }
+
+    const list =
+      state.standingsMode === 'scorers'
+        ? state.leadersData?.scorers || []
+        : state.leadersData?.assists || [];
+
+    if (!state.leadersData || list.length === 0) {
       ui.standingsContainer.replaceChildren(
         App.dom.createEmptyState({
-          title: 'Sin tabla disponible en este momento',
-          description: 'Esta competición aún no tiene fase de tabla activa o se encuentra entre temporadas.',
+          title: 'Sin líderes disponibles para esta competición',
+          description: 'Prueba ver la tabla de posiciones o seleccionar otra liga.',
+          buttons: [
+            {
+              label: 'Ver tabla de posiciones',
+              primary: true,
+              dataset: { action: 'select-standings-mode', standingsMode: 'table' },
+            },
+          ],
         }),
       );
       return;
     }
 
     ui.standingsContainer.replaceChildren(
-      App.dom.createStandingsView(
-        state.standingsData,
-        getFollowedIdSet(),
-        getFavoriteLeagueSet().has(state.standingsLeague),
-      ),
+      App.dom.createLeadersView(state.leadersData, state.standingsMode, getFollowedIdSet(), isFav),
     );
   }
 
@@ -723,18 +767,27 @@
     renderStandingsView();
 
     try {
-      const data = await App.api.fetchLeagueStandings(state.standingsLeague, {
-        forceRefresh,
-        signal: state.standingsController.signal,
-      });
-      state.standingsData = data;
+      if (state.standingsMode === 'table') {
+        const data = await App.api.fetchLeagueStandings(state.standingsLeague, {
+          forceRefresh,
+          signal: state.standingsController.signal,
+        });
+        state.standingsData = data;
+      } else {
+        const data = await App.api.fetchLeagueLeaders(state.standingsLeague, {
+          forceRefresh,
+          signal: state.standingsController.signal,
+        });
+        state.leadersData = data;
+      }
       state.standingsLoading = false;
       renderStandingsView();
     } catch (err) {
       if (err?.name === 'AbortError') return;
       state.standingsLoading = false;
       state.standingsError = err;
-      state.standingsData = null;
+      if (state.standingsMode === 'table') state.standingsData = null;
+      else state.leadersData = null;
       renderStandingsView();
     }
   }
@@ -1066,9 +1119,14 @@
   // === Modales: Detalle de partido, Ficha de equipo y Personalización ===
   function renderActiveMatchDialog() {
     if (!state.activeMatchDialog) return;
-    const { match, summaryState, activeTab } = state.activeMatchDialog;
+    const { match, summaryState, activeTab, selectedPlayerKey, commentaryFilter } = state.activeMatchDialog;
     ui.matchDialogBody.replaceChildren(
-      App.dom.createMatchDialogBody(match, summaryState, getFollowedIdSet(), activeTab, state.lineupMode),
+      App.dom.createMatchDialogBody(match, summaryState, getFollowedIdSet(), {
+        activeTab,
+        lineupMode: state.lineupMode,
+        selectedPlayerKey,
+        commentaryFilter,
+      }),
     );
   }
 
@@ -1083,6 +1141,8 @@
       match,
       summaryState: { loading: !match.isDemo, error: null, data: null },
       activeTab: 'summary',
+      selectedPlayerKey: null,
+      commentaryFilter: 'all',
     };
 
     renderActiveMatchDialog();
@@ -1306,6 +1366,60 @@
         state.lineupMode = actionTarget.dataset.lineupMode === 'list' ? 'list' : 'pitch';
         renderActiveMatchDialog();
         break;
+      case 'select-lineup-player':
+        if (state.activeMatchDialog) {
+          const nextKey = actionTarget.dataset.playerKey;
+          state.activeMatchDialog.selectedPlayerKey =
+            state.activeMatchDialog.selectedPlayerKey === nextKey ? null : nextKey;
+          renderActiveMatchDialog();
+          ui.matchDialogBody.querySelector('.player-spotlight')?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'nearest',
+          });
+        }
+        break;
+      case 'close-player-spotlight':
+        if (state.activeMatchDialog) {
+          state.activeMatchDialog.selectedPlayerKey = null;
+          renderActiveMatchDialog();
+        }
+        break;
+      case 'set-commentary-filter':
+        if (state.activeMatchDialog) {
+          state.activeMatchDialog.commentaryFilter = actionTarget.dataset.filter === 'key' ? 'key' : 'all';
+          renderActiveMatchDialog();
+        }
+        break;
+      case 'select-standings-mode':
+        state.standingsMode = actionTarget.dataset.standingsMode || 'table';
+        loadStandings();
+        break;
+      case 'copy-profile-code':
+        await copyTextWithFeedback(
+          App.storage.exportProfileCode(),
+          'Código de respaldo copiado — pégalo en tu otro dispositivo',
+        );
+        break;
+      case 'copy-profile-link': {
+        const code = App.storage.exportProfileCode();
+        const base = window.location.href.split('#')[0];
+        await copyTextWithFeedback(
+          `${base}#perfil=${code}`,
+          'Enlace directo copiado — ábrelo en tu celular para importar todo',
+        );
+        break;
+      }
+      case 'import-profile-code': {
+        const input = document.getElementById('sync-import-input');
+        try {
+          const summary = App.storage.importProfileCode(input?.value || '');
+          refreshAfterProfileImport(summary);
+          if (input) input.value = '';
+        } catch (err) {
+          showToast(err?.message || 'Código inválido');
+        }
+        break;
+      }
       case 'open-match':
         openMatchModal(actionTarget.dataset.matchId);
         break;
@@ -1437,12 +1551,73 @@
     }
   }
 
+  async function copyTextWithFeedback(text, successMsg) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(successMsg, { duration: 3600 });
+    } catch {
+      const input = document.getElementById('sync-import-input');
+      if (input) {
+        input.value = text;
+        input.focus();
+        input.select();
+      }
+      showToast('Código colocado en el campo para copiarlo manualmente', { duration: 3800 });
+    }
+  }
+
+  function refreshAfterProfileImport(summary) {
+    state.followedTeams = App.storage.getFollowedTeams();
+    state.favoriteLeagues = App.storage.getFavoriteLeagues();
+    state.preferences = App.storage.getPreferences();
+    state.scheduleCache.clear();
+
+    renderFollowingBadge();
+    renderAlertIndicator();
+    renderLeagueFilters();
+    renderSidebar();
+    if (ui.settingsDialog.open) renderSettingsDialog();
+
+    if (state.activeView === 'today' || state.activeView === 'results') {
+      loadMatches();
+    } else if (state.activeView === 'standings') {
+      renderStandingsView();
+    } else if (state.activeView === 'following') {
+      renderFollowingView();
+      ensureFollowedSchedulesLoaded();
+    } else if (state.activeView === 'search') {
+      renderSearchView();
+    }
+
+    showToast(
+      `Perfil importado: ${summary.teamsCount} equipo(s) y ${summary.favLeaguesCount} liga(s) favorita(s)`,
+      { isGoalAlert: true, duration: 4800 },
+    );
+  }
+
+  function checkProfileHashImport() {
+    const hash = window.location.hash || '';
+    const match = hash.match(/perfil=(EM1-[A-Za-z0-9_-]+)/);
+    if (!match) return false;
+    try {
+      const summary = App.storage.importProfileCode(match[1]);
+      if (window.history?.replaceState) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      refreshAfterProfileImport(summary);
+      return true;
+    } catch {
+      showToast('El enlace de perfil no es válido o está incompleto');
+      return false;
+    }
+  }
+
   // Navegación por teclado en pestañas del modal de partido (flechas izquierda/derecha)
   function handleMatchTabKeydown(event) {
     const tab = event.target.closest('[role="tab"][data-match-tab]');
     if (!tab || !state.activeMatchDialog) return;
 
-    const order = ['summary', 'lineups', 'form'];
+    const order = ['summary', 'lineups', 'commentary', 'form'];
     const currentIdx = order.indexOf(tab.dataset.matchTab);
     if (currentIdx < 0) return;
 
@@ -1710,6 +1885,7 @@
     ui.matchesContainer = document.getElementById('matches-container');
 
     ui.standingsSubtitle = document.getElementById('standings-subtitle');
+    ui.standingsModeToggle = document.getElementById('standings-mode-toggle');
     ui.standingsLeagueFilters = document.getElementById('standings-league-filters');
     ui.standingsContainer = document.getElementById('standings-container');
 
@@ -1752,7 +1928,8 @@
     renderSidebar();
     bindEvents();
     initPwaSupport();
-    loadMatches();
+    const imported = checkProfileHashImport();
+    if (!imported) loadMatches();
     warmDirectoryAndSuggestions();
     startLiveAutoRefresh();
   }

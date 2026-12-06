@@ -617,51 +617,58 @@
   }
 
   function getTacticalCoords(player) {
+    const cname = String(player.positionName || '').toLowerCase();
     const raw = String(player.rawPosition || '').toUpperCase();
     const pos = String(player.position || '').toUpperCase();
 
-    // Profundidad (0 = portero ... 4.5 = delantero) y orden lateral (-2 = izquierda ... +2 = derecha)
+    if (cname) {
+      if (cname.includes('goalkeeper')) return { tier: 0, x: 0 };
+
+      let x = 0;
+      if (cname.includes('left wing') || cname.includes('left back') || cname.includes('left winger')) x = -2.0;
+      else if (cname.includes('right wing') || cname.includes('right back') || cname.includes('right winger')) x = 2.0;
+      else if (cname.includes('center left')) x = -0.7;
+      else if (cname.includes('center right')) x = 0.7;
+      else if (cname.includes('left')) x = -1.6;
+      else if (cname.includes('right')) x = 1.6;
+
+      if (cname.includes('wingback') || cname.includes('wing back')) return { tier: 1.3, x };
+      if (cname.includes('back') || cname.includes('defender') || cname.includes('sweeper')) return { tier: 1.0, x };
+      if (cname.includes('defensive midfielder')) return { tier: 2.0, x };
+      if (cname.includes('attacking midfielder')) return { tier: 3.4, x };
+      if (cname.includes('midfielder')) return { tier: 2.5, x };
+      if (cname.includes('winger')) return { tier: 4.2, x };
+      if (cname.includes('forward') || cname.includes('striker')) return { tier: 4.5, x };
+    }
+
+    // Respaldo por abreviatura en caso de no venir positionName
     const table = {
       G: [0, 0],
       GK: [0, 0],
       LB: [1, -2.0],
       LWB: [1.2, -2.0],
       'CD-L': [1, -0.7],
-      LCB: [1, -0.7],
       CD: [1, 0],
-      CB: [1, 0],
-      SW: [1, 0],
-      D: [1, 0],
       'CD-R': [1, 0.7],
-      RCB: [1, 0.7],
       RB: [1, 2.0],
       RWB: [1.2, 2.0],
       'DM-L': [2, -0.7],
       DM: [2, 0],
-      CDM: [2, 0],
       'DM-R': [2, 0.7],
       LM: [2.5, -1.8],
       'CM-L': [2.5, -0.7],
       CM: [2.5, 0],
-      M: [2.5, 0],
       'CM-R': [2.5, 0.7],
       RM: [2.5, 1.8],
       'AM-L': [3.4, -1.6],
-      LAM: [3.4, -1.6],
       AM: [3.4, 0],
-      CAM: [3.4, 0],
       'AM-R': [3.4, 1.6],
-      RAM: [3.4, 1.6],
       LW: [4.2, -1.8],
-      LF: [4.2, -1.4],
       'CF-L': [4.3, -0.7],
       CF: [4.5, 0],
       ST: [4.5, 0],
       F: [4.5, 0],
-      FW: [4.5, 0],
-      SS: [4.0, 0],
       'CF-R': [4.3, 0.7],
-      RF: [4.2, 1.4],
       RW: [4.2, 1.8],
     };
 
@@ -751,7 +758,7 @@
     return svg;
   }
 
-  function createPitchPlayerToken(player, kit, isGk) {
+  function createPitchPlayerToken(player, kit, isGk, teamSide, isSelected) {
     const pips = [];
     if (player.goalMins?.length) {
       pips.push(
@@ -788,17 +795,100 @@
     const compactLabel = player.shortName || player.name;
 
     return el(
-      'div',
-      { className: 'pitch-player' },
+      'button',
+      {
+        type: 'button',
+        className: `pitch-player${isSelected ? ' is-selected' : ''}`,
+        ariaPressed: isSelected ? 'true' : 'false',
+        ariaLabel: `${player.name}, dorsal ${player.jersey}. Ver estadísticas del partido.`,
+        dataset: {
+          action: 'select-lineup-player',
+          playerKey: `${teamSide}:${player.id || player.jersey}`,
+        },
+      },
       shirt,
       el('span', { className: 'pitch-name', text: compactLabel }),
     );
   }
 
-  function createSimulatedPitch(lineups) {
+  function createPlayerSpotlightCard(selectedPlayer, teamLineup, kit) {
+    const isGk = selectedPlayer.position === 'POR';
+    const roleLabel = selectedPlayer.starter ? 'Titular' : selectedPlayer.subbedIn ? 'Ingresó de cambio' : 'Suplente';
+    const metaParts = [
+      teamLineup.teamName,
+      selectedPlayer.positionDisplay || selectedPlayer.position,
+      roleLabel,
+    ].filter(Boolean);
+
+    const eventsNotes = [];
+    if (selectedPlayer.goalMins?.length) eventsNotes.push(`Gol: ${selectedPlayer.goalMins.join(', ')}`);
+    if (selectedPlayer.yellowCard) eventsNotes.push('Tarjeta amarilla');
+    if (selectedPlayer.redCard) eventsNotes.push('Tarjeta roja');
+    if (selectedPlayer.subbedOut) {
+      eventsNotes.push(
+        selectedPlayer.subbedOutFor
+          ? `Salió ${selectedPlayer.subMinute || ''} por ${selectedPlayer.subbedOutFor}`.trim()
+          : `Sustituido ${selectedPlayer.subMinute || ''}`.trim(),
+      );
+    }
+    if (selectedPlayer.subbedIn && selectedPlayer.subMinute) {
+      eventsNotes.push(`Ingresó al ${selectedPlayer.subMinute}`);
+    }
+
+    const statsNodes = (selectedPlayer.matchStats || []).map((st) =>
+      el(
+        'div',
+        { className: 'player-stat-box' },
+        el('span', { className: 'player-stat-val', text: st.value }),
+        el('span', { className: 'player-stat-lbl', text: st.label }),
+      ),
+    );
+
+    return el(
+      'section',
+      { className: 'player-spotlight', ariaLabel: `Estadísticas de ${selectedPlayer.name}` },
+      el(
+        'div',
+        { className: 'player-spotlight-head' },
+        el(
+          'div',
+          { className: 'player-spotlight-id' },
+          el(
+            'span',
+            {
+              className: `pitch-shirt${isGk ? ' is-gk' : ''}`,
+              style: {
+                '--kit-bg': kit.bg,
+                '--kit-ink': kit.ink,
+                '--kit-border': isGk ? '#fbbf24' : kit.border,
+              },
+            },
+            selectedPlayer.jersey,
+          ),
+          el(
+            'div',
+            {},
+            el('h4', { className: 'player-spotlight-name', text: selectedPlayer.name }),
+            el('p', { className: 'player-spotlight-meta', text: metaParts.join(' · ') }),
+          ),
+        ),
+        el('button', {
+          type: 'button',
+          className: 'text-link-btn',
+          text: 'Cerrar',
+          dataset: { action: 'close-player-spotlight' },
+        }),
+      ),
+      eventsNotes.length ? el('p', { className: 'player-spotlight-meta', text: eventsNotes.join(' · ') }) : null,
+      statsNodes.length
+        ? el('div', { className: 'player-stats-grid' }, ...statsNodes)
+        : el('p', { className: 'sidebar-hint', text: 'Sin estadísticas individuales registradas en este encuentro.' }),
+    );
+  }
+
+  function createSimulatedPitch(lineups, selectedPlayerKey, kits) {
     const homeLineup = lineups.find((l) => l.side === 'home') || lineups[0];
     const awayLineup = lineups.find((l) => l.side === 'away') || lineups[1];
-    const kits = resolvePitchKits(homeLineup, awayLineup);
 
     const buildTeamBar = (lineup, kit, isBottom) =>
       el(
@@ -828,7 +918,15 @@
         el(
           'div',
           { className: 'pitch-row' },
-          ...row.map((p) => createPitchPlayerToken(p, kits.home, rIdx === 0)),
+          ...row.map((p) =>
+            createPitchPlayerToken(
+              p,
+              kits.home,
+              rIdx === 0,
+              homeLineup.side,
+              selectedPlayerKey === `${homeLineup.side}:${p.id || p.jersey}`,
+            ),
+          ),
         ),
       ),
     );
@@ -840,7 +938,15 @@
         el(
           'div',
           { className: 'pitch-row' },
-          ...row.map((p) => createPitchPlayerToken(p, kits.away, rIdx === awayRows.length - 1)),
+          ...row.map((p) =>
+            createPitchPlayerToken(
+              p,
+              kits.away,
+              rIdx === awayRows.length - 1,
+              awayLineup.side,
+              selectedPlayerKey === `${awayLineup.side}:${p.id || p.jersey}`,
+            ),
+          ),
         ),
       ),
     );
@@ -856,7 +962,13 @@
     );
   }
 
-  function createMatchDialogBody(match, summaryState, followedSet, activeTab = 'summary', lineupMode = 'pitch') {
+  function createMatchDialogBody(match, summaryState, followedSet, options = {}) {
+    const {
+      activeTab = 'summary',
+      lineupMode = 'pitch',
+      selectedPlayerKey = null,
+      commentaryFilter = 'all',
+    } = options;
     const frag = document.createDocumentFragment();
     const homeFollowed = followedSet.has(String(match.home.id));
     const awayFollowed = followedSet.has(String(match.away.id));
@@ -965,6 +1077,7 @@
     const tabs = [
       { id: 'summary', label: 'Resumen' },
       { id: 'lineups', label: 'Alineaciones' },
+      { id: 'commentary', label: 'Relato' },
       { id: 'form', label: 'Últimos 5' },
     ];
 
@@ -1104,7 +1217,27 @@
           }),
         );
       } else {
-        const renderPlayerRow = (p) => {
+        const homeLineup = lineups.find((l) => l.side === 'home') || lineups[0];
+        const awayLineup = lineups.find((l) => l.side === 'away') || lineups[1];
+        const kits = resolvePitchKits(homeLineup, awayLineup);
+
+        // Buscar jugador seleccionado si el usuario tocó una camiseta o fila
+        let spotlightNode = null;
+        if (selectedPlayerKey) {
+          for (const teamLineup of lineups) {
+            const allP = [...teamLineup.starters, ...teamLineup.subs];
+            const found = allP.find((p) => `${teamLineup.side}:${p.id || p.jersey}` === selectedPlayerKey);
+            if (found) {
+              const kit = teamLineup.side === 'away' ? kits.away : kits.home;
+              spotlightNode = createPlayerSpotlightCard(found, teamLineup, kit);
+              break;
+            }
+          }
+        }
+
+        const renderPlayerRow = (p, teamSide) => {
+          const pKey = `${teamSide}:${p.id || p.jersey}`;
+          const isSel = selectedPlayerKey === pKey;
           const badges = [];
           if (p.goalMins.length) {
             badges.push(
@@ -1143,14 +1276,23 @@
           return el(
             'li',
             { className: 'lineup-player' },
-            el('span', { className: 'player-jersey', text: p.jersey }),
             el(
-              'span',
-              { className: 'player-main' },
-              el('span', { className: 'player-name', text: p.name }),
-              p.position && p.starter ? el('span', { className: 'player-pos', text: p.position }) : null,
+              'button',
+              {
+                type: 'button',
+                className: `lineup-player-btn${isSel ? ' is-selected' : ''}`,
+                ariaPressed: isSel ? 'true' : 'false',
+                dataset: { action: 'select-lineup-player', playerKey: pKey },
+              },
+              el('span', { className: 'player-jersey', text: p.jersey }),
+              el(
+                'span',
+                { className: 'player-main' },
+                el('span', { className: 'player-name', text: p.name }),
+                p.position && p.starter ? el('span', { className: 'player-pos', text: p.position }) : null,
+              ),
+              el('span', { className: 'player-badges' }, ...badges),
             ),
-            el('span', { className: 'player-badges' }, ...badges),
           );
         };
 
@@ -1159,7 +1301,7 @@
           { className: 'lineup-toolbar' },
           el('p', {
             className: 'pitch-legend',
-            text: '● Gol · ■ Tarjeta · ↓ Cambio · Borde dorado: Portero',
+            text: 'Toca cualquier jugador para ver sus estadísticas del partido.',
           }),
           el(
             'div',
@@ -1183,9 +1325,9 @@
         panelContent.appendChild(toolbar);
 
         if (lineupMode === 'pitch' && lineups.length >= 2 && lineups.every((l) => l.starters.length > 0)) {
-          panelContent.appendChild(createSimulatedPitch(lineups));
+          panelContent.appendChild(createSimulatedPitch(lineups, selectedPlayerKey, kits));
+          if (spotlightNode) panelContent.appendChild(spotlightNode);
 
-          // Banquillo / Suplentes debajo del campo
           const hasSubs = lineups.some((l) => l.subs.length > 0);
           if (hasSubs) {
             const subCards = lineups.map((teamLineup) =>
@@ -1203,13 +1345,18 @@
                   ),
                 ),
                 teamLineup.subs.length
-                  ? el('ul', { className: 'lineup-list' }, ...teamLineup.subs.map(renderPlayerRow))
+                  ? el(
+                      'ul',
+                      { className: 'lineup-list' },
+                      ...teamLineup.subs.map((p) => renderPlayerRow(p, teamLineup.side)),
+                    )
                   : el('p', { className: 'sidebar-hint', style: { padding: '0.75rem' }, text: 'Sin suplentes registrados.' }),
               ),
             );
             panelContent.appendChild(el('div', { className: 'lineups-grid' }, ...subCards));
           }
         } else {
+          if (spotlightNode) panelContent.appendChild(spotlightNode);
           const cards = lineups.map((teamLineup) =>
             el(
               'article',
@@ -1229,18 +1376,90 @@
                 ? el('p', { className: 'lineup-subhead', text: `Titulares (${teamLineup.starters.length})` })
                 : null,
               teamLineup.starters.length
-                ? el('ul', { className: 'lineup-list' }, ...teamLineup.starters.map(renderPlayerRow))
+                ? el(
+                    'ul',
+                    { className: 'lineup-list' },
+                    ...teamLineup.starters.map((p) => renderPlayerRow(p, teamLineup.side)),
+                  )
                 : null,
               teamLineup.subs.length
                 ? el('p', { className: 'lineup-subhead', text: `Suplentes (${teamLineup.subs.length})` })
                 : null,
               teamLineup.subs.length
-                ? el('ul', { className: 'lineup-list' }, ...teamLineup.subs.map(renderPlayerRow))
+                ? el(
+                    'ul',
+                    { className: 'lineup-list' },
+                    ...teamLineup.subs.map((p) => renderPlayerRow(p, teamLineup.side)),
+                  )
                 : null,
             ),
           );
 
           panelContent.appendChild(el('div', { className: 'lineups-grid' }, ...cards));
+        }
+      }
+    } else if (activeTab === 'commentary') {
+      const commentary = Array.isArray(summary.commentary) ? summary.commentary : [];
+      if (commentary.length === 0) {
+        panelContent.appendChild(
+          el('p', {
+            className: 'sidebar-hint',
+            text:
+              match.state === 'pre'
+                ? 'El relato minuto a minuto comenzará cuando arranque el partido.'
+                : 'No hay relato minuto a minuto disponible para este encuentro.',
+          }),
+        );
+      } else {
+        const items = commentaryFilter === 'key' ? commentary.filter((c) => c.isKey) : commentary;
+        panelContent.appendChild(
+          el(
+            'div',
+            { className: 'lineup-toolbar' },
+            el('p', {
+              className: 'pitch-legend',
+              text: `${items.length} entradas · más reciente arriba`,
+            }),
+            el(
+              'div',
+              { className: 'lineup-view-toggle', role: 'group', ariaLabel: 'Filtrar relato' },
+              el('button', {
+                type: 'button',
+                className: 'lineup-view-btn',
+                ariaPressed: commentaryFilter === 'all' ? 'true' : 'false',
+                text: 'Todo',
+                dataset: { action: 'set-commentary-filter', filter: 'all' },
+              }),
+              el('button', {
+                type: 'button',
+                className: 'lineup-view-btn',
+                ariaPressed: commentaryFilter === 'key' ? 'true' : 'false',
+                text: 'Jugadas clave',
+                dataset: { action: 'set-commentary-filter', filter: 'key' },
+              }),
+            ),
+          ),
+        );
+
+        if (items.length === 0) {
+          panelContent.appendChild(
+            el('p', { className: 'sidebar-hint', text: 'Sin jugadas destacadas registradas todavía.' }),
+          );
+        } else {
+          panelContent.appendChild(
+            el(
+              'ul',
+              { className: 'commentary-list' },
+              ...items.map((item) =>
+                el(
+                  'li',
+                  { className: `commentary-item${item.kind !== 'info' ? ` is-${item.kind}` : ''}` },
+                  el('span', { className: 'commentary-min', text: item.minute || '—' }),
+                  el('span', { text: item.text }),
+                ),
+              ),
+            ),
+          );
         }
       }
     } else if (activeTab === 'form') {
@@ -1647,6 +1866,106 @@
     return frag;
   }
 
+  function createLeadersView(leadersData, mode, followedSet, isFavoriteLeague = false) {
+    const isScorers = mode === 'scorers';
+    const list = isScorers ? leadersData?.scorers || [] : leadersData?.assists || [];
+    const title = isScorers
+      ? `Máximos goleadores · ${leadersData.leagueName}`
+      : `Máximos asistidores · ${leadersData.leagueName}`;
+    const capId = `leaders-cap-${leadersData.leagueSlug.replaceAll('.', '-')}-${mode}`;
+    const canStar = Boolean(leadersData?.leagueSlug && App.config.LEAGUE_MAP.has(leadersData.leagueSlug));
+
+    const thead = el(
+      'thead',
+      {},
+      el(
+        'tr',
+        {},
+        el('th', { scope: 'col', text: 'Jugador' }),
+        el('th', { scope: 'col', text: 'PJ' }),
+        el('th', { scope: 'col', text: 'Goles' }),
+        el('th', { scope: 'col', text: 'Asist.' }),
+      ),
+    );
+
+    const tbody = el(
+      'tbody',
+      {},
+      ...list.map((row) => {
+        const isFollowed = row.team?.id && followedSet.has(String(row.team.id));
+        return el(
+          'tr',
+          { className: isFollowed ? 'is-followed-row' : '' },
+          el(
+            'th',
+            { scope: 'row' },
+            el(
+              'div',
+              { className: 'standings-club-cell' },
+              el('span', { className: 'rank-pill', text: String(row.rank) }),
+              el(
+                'div',
+                { className: 'leader-player-cell' },
+                el('span', { className: 'leader-player-name', text: row.name }),
+                row.team?.name
+                  ? el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'leader-club-btn',
+                        dataset: {
+                          action: 'open-team',
+                          teamId: row.team.id,
+                          teamName: row.team.name,
+                          teamShort: row.team.shortName || row.team.name,
+                          teamAbbr: row.team.abbreviation || '',
+                          teamLogo: row.team.logo || '',
+                          leagueSlug: row.team.leagueSlug || leadersData.leagueSlug,
+                          leagueName: row.team.leagueName || leadersData.leagueName,
+                        },
+                      },
+                      createCrest(row.team, 18),
+                      el('span', { text: row.team.shortName || row.team.name }),
+                    )
+                  : null,
+              ),
+            ),
+          ),
+          el('td', { text: row.matches }),
+          el('td', { className: isScorers ? 'col-pts' : '', text: row.goals }),
+          el('td', { className: !isScorers ? 'col-pts' : '', text: row.assists }),
+        );
+      }),
+    );
+
+    return el(
+      'article',
+      { className: 'standings-card' },
+      el(
+        'header',
+        { className: 'standings-card-head' },
+        el('h2', { className: 'league-group-title', text: title }),
+        el(
+          'div',
+          { className: 'league-group-actions' },
+          leadersData.seasonName ? el('span', { className: 'league-group-count', text: leadersData.seasonName }) : null,
+          canStar ? createLeagueStarButton(leadersData.leagueSlug, leadersData.leagueName, isFavoriteLeague) : null,
+        ),
+      ),
+      el(
+        'div',
+        { className: 'table-wrapper', tabIndex: 0, role: 'region', ariaLabelledby: capId },
+        el(
+          'table',
+          { className: 'standings-table' },
+          el('caption', { id: capId, className: 'visually-hidden', text: title }),
+          thead,
+          tbody,
+        ),
+      ),
+    );
+  }
+
   function createSettingsDialogBody(prefs, notifInfo, favoriteLeagueSet = new Set()) {
     const frag = document.createDocumentFragment();
     const enabledSet = new Set(prefs.enabledLeagues);
@@ -1814,6 +2133,67 @@
       ),
     );
 
+    // 3. Sincronización PC ↔ Celular (Exportar / Importar sin cuentas)
+    const isHttpWeb =
+      window.location.protocol === 'https:' ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+
+    frag.appendChild(
+      el(
+        'section',
+        { className: 'settings-section' },
+        el('h3', { className: 'detail-heading', text: 'Pasar favoritos entre PC y celular' }),
+        el(
+          'div',
+          { className: 'sync-box' },
+          el('p', {
+            className: 'sidebar-hint',
+            style: { 'margin-block-end': '0' },
+            text: isHttpWeb
+              ? 'Copia tu enlace directo y ábrelo en tu celular (o PC) para cargar al instante tus equipos seguidos, ligas favoritas y orden.'
+              : 'Copia tu código de respaldo para pegarlo en otro navegador o en tu celular sin crear cuentas.',
+          }),
+          el(
+            'div',
+            { className: 'state-actions', style: { 'justify-content': 'flex-start' } },
+            isHttpWeb
+              ? el('button', {
+                  type: 'button',
+                  className: 'btn-primary',
+                  text: 'Copiar enlace directo',
+                  dataset: { action: 'copy-profile-link' },
+                })
+              : null,
+            el('button', {
+              type: 'button',
+              className: isHttpWeb ? 'btn-secondary' : 'btn-primary',
+              text: 'Copiar código',
+              dataset: { action: 'copy-profile-code' },
+            }),
+          ),
+          el(
+            'div',
+            { className: 'sync-import-row' },
+            el('label', { htmlFor: 'sync-import-input', className: 'visually-hidden', text: 'Pegar código de respaldo' }),
+            el('input', {
+              type: 'text',
+              id: 'sync-import-input',
+              className: 'sync-code-input',
+              placeholder: 'Pega aquí un código EM1-… o enlace',
+              autocomplete: 'off',
+            }),
+            el('button', {
+              type: 'button',
+              className: 'btn-secondary',
+              text: 'Importar',
+              dataset: { action: 'import-profile-code' },
+            }),
+          ),
+        ),
+      ),
+    );
+
     return frag;
   }
 
@@ -1917,6 +2297,7 @@
     createMatchDialogBody,
     createTeamDialogBody,
     createStandingsView,
+    createLeadersView,
     createSettingsDialogBody,
     createInstallDialogBody,
     createEmptyState,

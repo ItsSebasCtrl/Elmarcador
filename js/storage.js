@@ -245,6 +245,117 @@
       .filter(Boolean);
   }
 
+  function bytesToBase64Url(bytes) {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  }
+
+  function base64UrlToBytes(b64) {
+    const padded = b64.replaceAll('-', '+').replaceAll('_', '/') + '==='.slice((b64.length + 3) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  function exportProfileCode() {
+    const prefs = getPreferences();
+    const payload = {
+      v: 1,
+      t: getFollowedTeams().map((team) => ({
+        i: String(team.id),
+        n: team.name,
+        s: team.shortName || team.name,
+        a: team.abbreviation || '',
+        l: team.logo || '',
+        ls: team.leagueSlug || 'all',
+        ln: team.leagueName || 'Fútbol',
+      })),
+      f: getFavoriteLeagues(),
+      p: {
+        e: prefs.enabledLeagues,
+        o: prefs.leagueOrder,
+        ae: prefs.alertsEnabled,
+        as: prefs.alertSound,
+        sc: prefs.alertScope,
+      },
+    };
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(payload));
+    return `EM1-${bytesToBase64Url(jsonBytes)}`;
+  }
+
+  function importProfileCode(rawInput) {
+    const text = String(rawInput || '').trim();
+    if (!text) throw new Error('Pega un código de respaldo válido.');
+
+    // Permitir pegar directamente el enlace completo (#perfil=EM1-...) o solo el código EM1-...
+    let code = text;
+    const hashMatch = text.match(/perfil=(EM1-[A-Za-z0-9_-]+)/);
+    if (hashMatch) {
+      code = hashMatch[1];
+    }
+    if (!code.startsWith('EM1-')) {
+      throw new Error('El código debe comenzar con EM1-');
+    }
+
+    let parsed;
+    try {
+      const bytes = base64UrlToBytes(code.slice(4));
+      const jsonStr = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      parsed = JSON.parse(jsonStr);
+    } catch (err) {
+      throw new Error('Código de respaldo dañado o incompleto.', { cause: err });
+    }
+
+    if (!parsed || parsed.v !== 1) {
+      throw new Error('Formato de respaldo no compatible.');
+    }
+
+    const validLeagues = new Set(App.config.LEAGUES.map((l) => l.slug));
+
+    const nextTeams = Array.isArray(parsed.t)
+      ? parsed.t
+          .filter((item) => item && item.i && item.n)
+          .map((item) => ({
+            id: String(item.i),
+            name: String(item.n),
+            shortName: String(item.s || item.n),
+            abbreviation: String(item.a || ''),
+            logo: String(item.l || ''),
+            leagueSlug: String(item.ls || 'all'),
+            leagueName: String(item.ln || 'Fútbol'),
+          }))
+      : [];
+
+    const nextFavLeagues = Array.isArray(parsed.f)
+      ? parsed.f.filter((slug) => validLeagues.has(slug))
+      : [];
+
+    saveFollowedTeams(nextTeams);
+    saveFavoriteLeagues(nextFavLeagues);
+
+    if (parsed.p && typeof parsed.p === 'object') {
+      const current = getPreferences();
+      savePreferences({
+        enabledLeagues: Array.isArray(parsed.p.e) && parsed.p.e.length ? parsed.p.e : current.enabledLeagues,
+        leagueOrder: Array.isArray(parsed.p.o) && parsed.p.o.length ? parsed.p.o : current.leagueOrder,
+        alertsEnabled: Boolean(parsed.p.ae),
+        alertSound: parsed.p.as !== undefined ? Boolean(parsed.p.as) : true,
+        alertScope: parsed.p.sc === 'all' ? 'all' : 'following',
+      });
+    }
+
+    return {
+      teamsCount: nextTeams.length,
+      favLeaguesCount: nextFavLeagues.length,
+    };
+  }
+
   App.storage = {
     KEYS,
     getFollowedTeams,
@@ -262,5 +373,7 @@
     savePreferences,
     resetPreferences,
     getOrderedEnabledLeagues,
+    exportProfileCode,
+    importProfileCode,
   };
 })();

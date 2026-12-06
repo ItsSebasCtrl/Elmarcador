@@ -128,14 +128,22 @@
     return raw;
   }
 
-  function translatePosition(abbr) {
+  function translatePosition(abbr, canonicalName = '') {
+    const cname = String(canonicalName || '').toLowerCase();
+    if (cname) {
+      if (cname.includes('goalkeeper')) return 'POR';
+      if (cname.includes('defender') || cname.includes('back') || cname.includes('sweeper')) return 'DEF';
+      if (cname.includes('midfielder')) return 'MED';
+      if (cname.includes('forward') || cname.includes('striker') || cname.includes('winger')) return 'DEL';
+      if (cname.includes('substitute')) return 'SUP';
+    }
     const code = String(abbr || '').toUpperCase();
     if (!code) return '';
-    if (code === 'G' || code === 'GK') return 'POR';
-    if (['D', 'CD', 'CB', 'LB', 'RB', 'WB', 'LWB', 'RWB', 'CD-L', 'CD-R', 'SW'].includes(code)) return 'DEF';
-    if (['M', 'CM', 'DM', 'CDM', 'AM', 'CAM', 'LM', 'RM', 'CM-L', 'CM-R', 'LM-L', 'RM-R'].includes(code)) return 'MED';
-    if (['F', 'FW', 'CF', 'ST', 'LW', 'RW', 'CF-L', 'CF-R', 'SS'].includes(code)) return 'DEL';
-    if (code === 'SUB') return 'SUP';
+    if (code === 'G' || code === 'GK' || code === 'POR') return 'POR';
+    if (['D', 'CD', 'CB', 'LB', 'RB', 'WB', 'LWB', 'RWB', 'CD-L', 'CD-R', 'SW', 'LI', 'LD', 'DCI', 'DCD'].includes(code)) return 'DEF';
+    if (['M', 'CM', 'DM', 'CDM', 'AM', 'CAM', 'LM', 'RM', 'CM-L', 'CM-R', 'LM-L', 'RM-R', 'MI', 'MD', 'MO', 'MC'].includes(code)) return 'MED';
+    if (['F', 'FW', 'CF', 'ST', 'LW', 'RW', 'CF-L', 'CF-R', 'SS', 'DEL'].includes(code)) return 'DEL';
+    if (code === 'SUB' || code === 'SUP') return 'SUP';
     return code.slice(0, 3);
   }
 

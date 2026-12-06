@@ -2436,7 +2436,20 @@
     flex: 1 1 0;
     min-width: 0;
     max-width: 112px;
+    padding: 0.15rem 0.1rem;
+    border-radius: var(--radius-sm);
     text-align: center;
+    transition: transform 0.12s ease;
+
+    &:hover .pitch-shirt,
+    &.is-selected .pitch-shirt {
+      box-shadow: 0 0 0 3px #ffffff, 0 3px 10px rgb(0 0 0 / 0.45);
+    }
+
+    &.is-selected .pitch-name {
+      background-color: var(--accent-pitch);
+      color: var(--accent-pitch-ink);
+    }
   }
 
   .pitch-shirt {
@@ -2550,6 +2563,206 @@
     color: var(--ink-secondary);
   }
 
+  /* === Tarjeta de estadísticas al tocar jugador === */
+  .player-spotlight {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    background-color: var(--bg-page);
+    border: 1px solid var(--accent-pitch);
+    border-radius: var(--radius-md);
+  }
+
+  .player-spotlight-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .player-spotlight-id {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    min-width: 0;
+  }
+
+  .player-spotlight-name {
+    font-family: var(--font-editorial);
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .player-spotlight-meta {
+    font-size: 0.8rem;
+    color: var(--ink-secondary);
+  }
+
+  .player-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    gap: 0.5rem;
+  }
+
+  .player-stat-box {
+    display: grid;
+    gap: 0.12rem;
+    padding: 0.5rem 0.65rem;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-sm);
+    text-align: center;
+  }
+
+  .player-stat-val {
+    font-family: var(--font-mono);
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--ink-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .player-stat-lbl {
+    font-size: 0.72rem;
+    color: var(--ink-secondary);
+  }
+
+  .lineup-player-btn {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.45rem;
+    width: 100%;
+    padding: 0.45rem 0.85rem;
+    text-align: start;
+    background-color: var(--bg-surface);
+    font-size: 0.84rem;
+
+    &:hover {
+      background-color: var(--bg-hover);
+    }
+
+    &.is-selected {
+      background-color: var(--accent-pitch-soft);
+    }
+  }
+
+  /* === Relato minuto a minuto === */
+  .commentary-list {
+    display: grid;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+
+  .commentary-item {
+    display: grid;
+    grid-template-columns: 50px minmax(0, 1fr);
+    align-items: start;
+    gap: 0.65rem;
+    padding: 0.7rem 0.85rem;
+    background-color: var(--bg-surface);
+    font-size: 0.88rem;
+    line-height: 1.45;
+
+    &:not(:last-child) {
+      border-block-end: 1px solid var(--border-hairline);
+    }
+
+    &.is-goal {
+      background-color: var(--accent-pitch-soft);
+      box-shadow: inset 3px 0 0 var(--accent-pitch);
+      font-weight: 600;
+    }
+
+    &.is-red {
+      background-color: var(--live-red-soft);
+      box-shadow: inset 3px 0 0 var(--live-red);
+    }
+
+    &.is-yellow {
+      box-shadow: inset 3px 0 0 #facc15;
+    }
+  }
+
+  .commentary-min {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--ink-secondary);
+    padding-block-start: 0.1rem;
+  }
+
+  /* === Líderes (Goleadores y Asistencias) === */
+  .leader-player-cell {
+    display: grid;
+    gap: 0.1rem;
+    min-width: 0;
+  }
+
+  .leader-player-name {
+    font-weight: 700;
+    color: var(--ink-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .leader-club-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.76rem;
+    color: var(--ink-secondary);
+    padding: 0;
+    min-width: 0;
+
+    &:hover {
+      color: var(--accent-pitch);
+      text-decoration: underline;
+    }
+
+    & .team-crest,
+    & .team-crest-fallback {
+      width: 18px;
+      height: 18px;
+    }
+  }
+
+  /* === Sincronizar PC ↔ Celular === */
+  .sync-box {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    background-color: var(--bg-page);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+  }
+
+  .sync-import-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  @media (min-width: 520px) {
+    .sync-import-row {
+      flex-direction: row;
+    }
+  }
+
+  .sync-code-input {
+    flex: 1;
+    min-height: 44px;
+    padding-inline: 0.75rem;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-surface);
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+  }
+
   .lineups-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -2557,7 +2770,207 @@
   }
 
   @media (min-width: 600px) {
-    .lineups-grid {
+    /* === Tarjeta de estadísticas al tocar jugador === */
+  .player-spotlight {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    background-color: var(--bg-page);
+    border: 1px solid var(--accent-pitch);
+    border-radius: var(--radius-md);
+  }
+
+  .player-spotlight-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .player-spotlight-id {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    min-width: 0;
+  }
+
+  .player-spotlight-name {
+    font-family: var(--font-editorial);
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .player-spotlight-meta {
+    font-size: 0.8rem;
+    color: var(--ink-secondary);
+  }
+
+  .player-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    gap: 0.5rem;
+  }
+
+  .player-stat-box {
+    display: grid;
+    gap: 0.12rem;
+    padding: 0.5rem 0.65rem;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-sm);
+    text-align: center;
+  }
+
+  .player-stat-val {
+    font-family: var(--font-mono);
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--ink-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .player-stat-lbl {
+    font-size: 0.72rem;
+    color: var(--ink-secondary);
+  }
+
+  .lineup-player-btn {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.45rem;
+    width: 100%;
+    padding: 0.45rem 0.85rem;
+    text-align: start;
+    background-color: var(--bg-surface);
+    font-size: 0.84rem;
+
+    &:hover {
+      background-color: var(--bg-hover);
+    }
+
+    &.is-selected {
+      background-color: var(--accent-pitch-soft);
+    }
+  }
+
+  /* === Relato minuto a minuto === */
+  .commentary-list {
+    display: grid;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+
+  .commentary-item {
+    display: grid;
+    grid-template-columns: 50px minmax(0, 1fr);
+    align-items: start;
+    gap: 0.65rem;
+    padding: 0.7rem 0.85rem;
+    background-color: var(--bg-surface);
+    font-size: 0.88rem;
+    line-height: 1.45;
+
+    &:not(:last-child) {
+      border-block-end: 1px solid var(--border-hairline);
+    }
+
+    &.is-goal {
+      background-color: var(--accent-pitch-soft);
+      box-shadow: inset 3px 0 0 var(--accent-pitch);
+      font-weight: 600;
+    }
+
+    &.is-red {
+      background-color: var(--live-red-soft);
+      box-shadow: inset 3px 0 0 var(--live-red);
+    }
+
+    &.is-yellow {
+      box-shadow: inset 3px 0 0 #facc15;
+    }
+  }
+
+  .commentary-min {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--ink-secondary);
+    padding-block-start: 0.1rem;
+  }
+
+  /* === Líderes (Goleadores y Asistencias) === */
+  .leader-player-cell {
+    display: grid;
+    gap: 0.1rem;
+    min-width: 0;
+  }
+
+  .leader-player-name {
+    font-weight: 700;
+    color: var(--ink-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .leader-club-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.76rem;
+    color: var(--ink-secondary);
+    padding: 0;
+    min-width: 0;
+
+    &:hover {
+      color: var(--accent-pitch);
+      text-decoration: underline;
+    }
+
+    & .team-crest,
+    & .team-crest-fallback {
+      width: 18px;
+      height: 18px;
+    }
+  }
+
+  /* === Sincronizar PC ↔ Celular === */
+  .sync-box {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    background-color: var(--bg-page);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+  }
+
+  .sync-import-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  @media (min-width: 520px) {
+    .sync-import-row {
+      flex-direction: row;
+    }
+  }
+
+  .sync-code-input {
+    flex: 1;
+    min-height: 44px;
+    padding-inline: 0.75rem;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-surface);
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+  }
+
+  .lineups-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
@@ -2620,13 +3033,7 @@
   }
 
   .lineup-player {
-    display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.45rem;
-    padding: 0.45rem 0.85rem;
     background-color: var(--bg-surface);
-    font-size: 0.84rem;
 
     &:not(:last-child) {
       border-block-end: 1px solid var(--border-hairline);

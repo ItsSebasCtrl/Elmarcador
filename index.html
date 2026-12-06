@@ -223,12 +223,17 @@
         <div id="matches-container" class="matches-feed" aria-live="polite" aria-busy="true"></div>
       </section>
 
-      <!-- Vista 3: Tablas de posiciones -->
+      <!-- Vista 3: Tablas de posiciones y líderes -->
       <section id="view-standings" class="view-section" aria-labelledby="standings-heading" hidden>
         <div class="section-header">
           <div>
-            <h1 id="standings-heading" class="section-title">Tablas de posiciones</h1>
-            <p id="standings-subtitle" class="section-subtitle">Clasificación actualizada por competición. Pulsa un club para ver su ficha.</p>
+            <h1 id="standings-heading" class="section-title">Posiciones y líderes</h1>
+            <p id="standings-subtitle" class="section-subtitle">Clasificación, máximos goleadores y asistidores por competición.</p>
+          </div>
+          <div class="lineup-view-toggle" id="standings-mode-toggle" role="group" aria-label="Tipo de clasificación">
+            <button type="button" class="lineup-view-btn" data-action="select-standings-mode" data-standings-mode="table" aria-pressed="true">Tabla</button>
+            <button type="button" class="lineup-view-btn" data-action="select-standings-mode" data-standings-mode="scorers" aria-pressed="false">Goleadores</button>
+            <button type="button" class="lineup-view-btn" data-action="select-standings-mode" data-standings-mode="assists" aria-pressed="false">Asistencias</button>
           </div>
         </div>
 
