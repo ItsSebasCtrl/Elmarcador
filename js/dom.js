@@ -3781,6 +3781,77 @@
     return frag;
   }
 
+  function createCheckSvg() {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('width', '18');
+    svg.setAttribute('height', '18');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.5');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('class', 'league-picker-check');
+    svg.setAttribute('aria-hidden', 'true');
+    const poly = document.createElementNS(SVG_NS, 'polyline');
+    poly.setAttribute('points', '20 6 9 17 4 12');
+    svg.appendChild(poly);
+    return svg;
+  }
+
+  function createLeaguePickerBody(groups, selectedSlug, target = 'matches') {
+    const frag = document.createDocumentFragment();
+    for (const grp of groups) {
+      if (!grp.items || grp.items.length === 0) continue;
+      const list = el(
+        'ul',
+        { className: 'league-picker-list' },
+        ...grp.items.map((item) => {
+          const isActive = item.slug === selectedSlug;
+          return el(
+            'li',
+            {},
+            el(
+              'button',
+              {
+                type: 'button',
+                className: `league-picker-item${isActive ? ' is-active' : ''}`,
+                ariaCurrent: isActive ? 'true' : undefined,
+                dataset: {
+                  action: 'pick-league',
+                  leagueSlug: item.slug,
+                  pickerTarget: target,
+                },
+              },
+              el(
+                'span',
+                { className: 'league-picker-item-main' },
+                el(
+                  'span',
+                  { className: 'league-picker-item-title' },
+                  item.isFav ? el('span', { className: 'pill-star', text: '★', 'aria-hidden': 'true' }) : null,
+                  el('span', { text: item.label }),
+                ),
+                item.sub ? el('span', { className: 'league-picker-item-sub', text: item.sub }) : null,
+              ),
+              isActive ? createCheckSvg() : null,
+            ),
+          );
+        }),
+      );
+
+      frag.appendChild(
+        el(
+          'section',
+          { className: 'league-picker-group' },
+          grp.title ? el('h3', { className: 'detail-heading', text: grp.title }) : null,
+          list,
+        ),
+      );
+    }
+    return frag;
+  }
+
   function createInstallDialogBody(platformInfo) {
     const frag = document.createDocumentFragment();
     const { isIOS, isAndroid, isInAppBrowser } = platformInfo;
@@ -3890,6 +3961,7 @@
     createLeadersView,
     createAccountDialogBody,
     createSettingsDialogBody,
+    createLeaguePickerBody,
     createInstallDialogBody,
     createEmptyState,
     createNoticeBanner,

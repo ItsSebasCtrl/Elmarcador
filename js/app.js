@@ -576,8 +576,83 @@
     ui.dateInput.value = state.selectedDate;
   }
 
+  function getMatchesLeagueGroups() {
+    if (state.activeSport !== 'soccer') {
+      const sportMeta = getActiveSportMeta();
+      const leagues = sportMeta.leagues || [];
+      return [
+        {
+          title: '',
+          items: leagues.map((l) => ({ slug: l.slug, label: l.name, sub: l.region || '', isFav: false })),
+        },
+      ];
+    }
+
+    const activeLeagues = App.storage.getOrderedEnabledLeagues();
+    const favSet = getFavoriteLeagueSet();
+    const isCustom = activeLeagues.length < App.config.LEAGUES.length;
+    const sortedActive = activeLeagues.toSorted((a, b) => (favSet.has(a.slug) ? 0 : 1) - (favSet.has(b.slug) ? 0 : 1));
+
+    const feedItems = [
+      {
+        slug: 'featured',
+        label: isCustom ? `Mis ligas (${activeLeagues.length})` : 'Europa + Latam',
+        sub: 'Portada principal',
+        isFav: false,
+      },
+      ...(state.favoriteLeagues.length > 0
+        ? [{ slug: 'favorites', label: `Favoritas (${state.favoriteLeagues.length})`, sub: 'Solo tus ligas con estrella', isFav: true }]
+        : []),
+      { slug: 'global', label: 'Global (todas)', sub: 'Todas las ligas del mundo', isFav: false },
+    ];
+
+    return [
+      { title: 'Portada', items: feedItems },
+      {
+        title: 'Competiciones',
+        items: sortedActive.map((l) => ({
+          slug: l.slug,
+          label: l.name,
+          sub: l.region || '',
+          isFav: favSet.has(l.slug),
+        })),
+      },
+    ];
+  }
+
+  function getStandingsLeagueGroups() {
+    if (state.activeSport !== 'soccer') {
+      const sportMeta = getActiveSportMeta();
+      const leagues = sportMeta.leagues || [];
+      return [
+        {
+          title: '',
+          items: leagues.map((l) => ({ slug: l.slug, label: l.name, sub: l.region || '', isFav: false })),
+        },
+      ];
+    }
+
+    const favSet = getFavoriteLeagueSet();
+    const orderedLeagues = state.preferences.leagueOrder
+      .map((slug) => App.config.LEAGUE_MAP.get(slug))
+      .filter(Boolean)
+      .toSorted((a, b) => (favSet.has(a.slug) ? 0 : 1) - (favSet.has(b.slug) ? 0 : 1));
+
+    return [
+      {
+        title: '',
+        items: orderedLeagues.map((l) => ({
+          slug: l.slug,
+          label: l.name,
+          sub: l.region || '',
+          isFav: favSet.has(l.slug),
+        })),
+      },
+    ];
+  }
+
   function renderLeagueFilters() {
-    if (!ui.leagueSelect) return;
+    if (!ui.leaguePickerLabel) return;
 
     if (state.activeSport !== 'soccer') {
       const sportMeta = getActiveSportMeta();
@@ -588,12 +663,8 @@
       if (ui.leagueSelectWrap) {
         ui.leagueSelectWrap.hidden = leagues.length <= 1;
       }
-      const opts = leagues.map((l) => {
-        const opt = App.dom.el('option', { value: l.slug, text: l.name });
-        opt.selected = state.selectedLeague === l.slug;
-        return opt;
-      });
-      ui.leagueSelect.replaceChildren(...opts);
+      const cur = leagues.find((l) => l.slug === state.selectedLeague) || leagues[0];
+      ui.leaguePickerLabel.textContent = cur ? cur.name : sportMeta.name;
       updateMatchesToolbarVisibility();
       return;
     }
@@ -603,14 +674,7 @@
     }
 
     const activeLeagues = App.storage.getOrderedEnabledLeagues();
-    const favSet = getFavoriteLeagueSet();
     const isCustom = activeLeagues.length < App.config.LEAGUES.length;
-
-    const sortedActive = activeLeagues.toSorted((a, b) => {
-      const aFav = favSet.has(a.slug) ? 0 : 1;
-      const bFav = favSet.has(b.slug) ? 0 : 1;
-      return aFav - bFav;
-    });
 
     if (state.selectedLeague === 'favorites' && state.favoriteLeagues.length === 0) {
       state.selectedLeague = 'featured';
@@ -623,29 +687,19 @@
       state.selectedLeague = 'featured';
     }
 
-    const makeOpt = (val, label) => {
-      const opt = App.dom.el('option', { value: val, text: label });
-      opt.selected = state.selectedLeague === val;
-      return opt;
-    };
+    let label;
+    if (state.selectedLeague === 'featured') {
+      label = isCustom ? `Mis ligas (${activeLeagues.length})` : 'Europa + Latam';
+    } else if (state.selectedLeague === 'favorites') {
+      label = `★ Favoritas (${state.favoriteLeagues.length})`;
+    } else if (state.selectedLeague === 'global') {
+      label = 'Global (todas)';
+    } else {
+      const meta = App.config.LEAGUE_MAP.get(state.selectedLeague);
+      label = meta ? meta.name : state.selectedLeague;
+    }
 
-    const feedGroup = App.dom.el(
-      'optgroup',
-      { label: 'Portada' },
-      makeOpt('featured', isCustom ? `Mis ligas (${activeLeagues.length})` : 'Europa + Latam'),
-      state.favoriteLeagues.length > 0
-        ? makeOpt('favorites', `★ Favoritas (${state.favoriteLeagues.length})`)
-        : null,
-      makeOpt('global', 'Global (todas las ligas)'),
-    );
-
-    const compGroup = App.dom.el(
-      'optgroup',
-      { label: 'Competiciones' },
-      ...sortedActive.map((l) => makeOpt(l.slug, favSet.has(l.slug) ? `★ ${l.name}` : l.name)),
-    );
-
-    ui.leagueSelect.replaceChildren(feedGroup, compGroup);
+    ui.leaguePickerLabel.textContent = label;
     updateMatchesToolbarVisibility();
   }
 
@@ -920,7 +974,7 @@
 
   // === Render: Vista Tablas de Posiciones ===
   function renderStandingsLeagueFilters() {
-    if (!ui.standingsLeagueSelect) return;
+    if (!ui.standingsLeaguePickerLabel) return;
 
     if (state.activeSport !== 'soccer') {
       const sportMeta = getActiveSportMeta();
@@ -931,12 +985,8 @@
       if (ui.standingsLeagueSelectWrap) {
         ui.standingsLeagueSelectWrap.hidden = leagues.length <= 1;
       }
-      const opts = leagues.map((league) => {
-        const opt = App.dom.el('option', { value: league.slug, text: league.name });
-        opt.selected = state.standingsLeague === league.slug;
-        return opt;
-      });
-      ui.standingsLeagueSelect.replaceChildren(...opts);
+      const cur = leagues.find((l) => l.slug === state.standingsLeague) || leagues[0];
+      ui.standingsLeaguePickerLabel.textContent = cur ? cur.name : sportMeta.name;
       return;
     }
 
@@ -944,22 +994,25 @@
       ui.standingsLeagueSelectWrap.hidden = false;
     }
 
-    const favSet = getFavoriteLeagueSet();
-    const orderedLeagues = state.preferences.leagueOrder
-      .map((slug) => App.config.LEAGUE_MAP.get(slug))
-      .filter(Boolean)
-      .toSorted((a, b) => (favSet.has(a.slug) ? 0 : 1) - (favSet.has(b.slug) ? 0 : 1));
+    const cur = App.config.LEAGUE_MAP.get(state.standingsLeague);
+    ui.standingsLeaguePickerLabel.textContent = cur ? cur.name : state.standingsLeague;
+  }
 
-    const opts = orderedLeagues.map((league) => {
-      const isFav = favSet.has(league.slug);
-      const opt = App.dom.el('option', {
-        value: league.slug,
-        text: isFav ? `★ ${league.name}` : league.name,
-      });
-      opt.selected = state.standingsLeague === league.slug;
-      return opt;
-    });
-    ui.standingsLeagueSelect.replaceChildren(...opts);
+  function openLeaguePicker(target = 'matches') {
+    if (!ui.leaguePickerDialog || !ui.leaguePickerBody) return;
+    const sportMeta = getActiveSportMeta();
+    const isStandings = target === 'standings';
+    const groups = isStandings ? getStandingsLeagueGroups() : getMatchesLeagueGroups();
+    const selected = isStandings ? state.standingsLeague : state.selectedLeague;
+
+    ui.leaguePickerKicker.textContent = sportMeta.name;
+    ui.leaguePickerTitle.textContent = isStandings ? 'Elegir competición' : 'Filtrar por competición';
+    ui.leaguePickerBody.replaceChildren(
+      App.dom.createLeaguePickerBody(groups, selected, target),
+    );
+    if (!ui.leaguePickerDialog.open) {
+      ui.leaguePickerDialog.showModal();
+    }
   }
 
   function renderStandingsModeToggle() {
@@ -2379,6 +2432,24 @@
         state.recentRangeMode = true;
         loadMatches();
         break;
+      case 'open-league-picker':
+        openLeaguePicker(actionTarget.dataset.pickerTarget || 'matches');
+        break;
+      case 'pick-league': {
+        const slug = actionTarget.dataset.leagueSlug;
+        const target = actionTarget.dataset.pickerTarget || 'matches';
+        if (ui.leaguePickerDialog?.open) closeTopLayer(ui.leaguePickerDialog);
+        if (target === 'standings') {
+          state.standingsLeague = slug;
+          renderStandingsLeagueFilters();
+          loadStandings();
+        } else {
+          state.selectedLeague = slug;
+          renderLeagueFilters();
+          loadMatches();
+        }
+        break;
+      }
       case 'select-league':
         state.selectedLeague = actionTarget.dataset.leagueSlug;
         renderLeagueFilters();
@@ -2805,16 +2876,6 @@
       renderMatchesFeed();
     });
 
-    ui.leagueSelect?.addEventListener('change', () => {
-      state.selectedLeague = ui.leagueSelect.value;
-      loadMatches();
-    });
-
-    ui.standingsLeagueSelect?.addEventListener('change', () => {
-      state.standingsLeague = ui.standingsLeagueSelect.value;
-      loadStandings();
-    });
-
     ui.headerSearchForm.addEventListener('submit', (event) => {
       event.preventDefault();
       const q = ui.headerSearchInput.value.trim();
@@ -2895,6 +2956,7 @@
     });
     setupDialog(ui.settingsDialog);
     setupDialog(ui.accountDialog);
+    setupDialog(ui.leaguePickerDialog);
     setupDialog(ui.installDialog);
   }
 
@@ -2928,7 +2990,8 @@
     ui.quickDates = document.getElementById('quick-dates');
     ui.matchesToolbar = document.getElementById('matches-toolbar');
     ui.leagueSelectWrap = document.getElementById('league-select-wrap');
-    ui.leagueSelect = document.getElementById('league-select');
+    ui.leaguePickerBtn = document.getElementById('league-picker-btn');
+    ui.leaguePickerLabel = document.getElementById('league-picker-label');
     ui.statusFilters = document.getElementById('status-filters');
     ui.matchesNotice = document.getElementById('matches-notice');
     ui.matchesContainer = document.getElementById('matches-container');
@@ -2937,7 +3000,8 @@
     ui.standingsSubtitle = document.getElementById('standings-subtitle');
     ui.standingsModeToggle = document.getElementById('standings-mode-toggle');
     ui.standingsLeagueSelectWrap = document.getElementById('standings-league-select-wrap');
-    ui.standingsLeagueSelect = document.getElementById('standings-league-select');
+    ui.standingsLeaguePickerBtn = document.getElementById('standings-league-picker-btn');
+    ui.standingsLeaguePickerLabel = document.getElementById('standings-league-picker-label');
     ui.standingsContainer = document.getElementById('standings-container');
 
     ui.followingContainer = document.getElementById('following-container');
@@ -2979,6 +3043,11 @@
 
     ui.accountDialog = document.getElementById('account-dialog');
     ui.accountDialogBody = document.getElementById('account-dialog-body');
+
+    ui.leaguePickerDialog = document.getElementById('league-picker-dialog');
+    ui.leaguePickerKicker = document.getElementById('league-picker-kicker');
+    ui.leaguePickerTitle = document.getElementById('league-picker-title');
+    ui.leaguePickerBody = document.getElementById('league-picker-body');
 
     ui.installDialog = document.getElementById('install-dialog');
     ui.installDialogBody = document.getElementById('install-dialog-body');

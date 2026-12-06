@@ -245,11 +245,12 @@
 
         <div class="compact-toolbar" id="matches-toolbar">
           <div class="league-select-wrap" id="league-select-wrap">
-            <label for="league-select" class="visually-hidden">Filtrar por competición</label>
-            <select id="league-select" class="league-select"></select>
-            <svg class="select-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"/>
-            </svg>
+            <button type="button" id="league-picker-btn" class="league-picker-btn" data-action="open-league-picker" data-picker-target="matches" aria-haspopup="dialog" aria-label="Elegir competición">
+              <span class="league-picker-label" id="league-picker-label">Europa + Latam</span>
+              <svg class="select-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
           </div>
 
           <div class="quick-filter-chips" id="status-filters" role="group" aria-label="Filtros rápidos">
@@ -278,11 +279,12 @@
 
         <div class="standings-toolbar">
           <div class="league-select-wrap" id="standings-league-select-wrap">
-            <label for="standings-league-select" class="visually-hidden">Elegir competición</label>
-            <select id="standings-league-select" class="league-select"></select>
-            <svg class="select-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"/>
-            </svg>
+            <button type="button" id="standings-league-picker-btn" class="league-picker-btn" data-action="open-league-picker" data-picker-target="standings" aria-haspopup="dialog" aria-label="Elegir competición para tabla">
+              <span class="league-picker-label" id="standings-league-picker-label">LaLiga</span>
+              <svg class="select-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
           </div>
 
           <div class="lineup-view-toggle" id="standings-mode-toggle" role="group" aria-label="Tipo de clasificación">
@@ -470,6 +472,25 @@
         </button>
       </div>
       <div id="account-dialog-body" class="dialog-body"></div>
+    </div>
+  </dialog>
+
+  <!-- Modal nativo selector de competición (mismo estilo editorial de la app) -->
+  <dialog id="league-picker-dialog" class="editorial-dialog editorial-dialog-compact" closedby="any" aria-labelledby="league-picker-title">
+    <div class="dialog-frame">
+      <div class="dialog-header">
+        <div>
+          <p class="dialog-kicker" id="league-picker-kicker">Competiciones</p>
+          <h2 id="league-picker-title" class="dialog-title">Elegir liga</h2>
+        </div>
+        <button type="button" class="dialog-close-btn" data-dialog-close aria-label="Cerrar selector de liga">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <div id="league-picker-body" class="dialog-body"></div>
     </div>
   </dialog>
 
