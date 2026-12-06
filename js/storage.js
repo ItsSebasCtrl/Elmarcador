@@ -6,9 +6,12 @@
   const KEYS = {
     FOLLOWED: 'elmarcador:followed-teams',
     FAVORITE_LEAGUES: 'elmarcador:favorite-leagues',
+    FAVORITE_SPORTS: 'elmarcador:favorite-sports',
+    ENABLED_SPORTS: 'elmarcador:enabled-sports',
+    ACTIVE_SPORT: 'elmarcador:active-sport',
     THEME: 'elmarcador:color-scheme',
     PREFS: 'elmarcador:preferences',
-    CACHE_PREFIX: 'elmarcador:cache:v1:',
+    CACHE_PREFIX: 'elmarcador:cache:v2:',
   };
 
   const memoryCache = new Map();
@@ -38,12 +41,21 @@
     }
   }
 
-  function getFollowedTeams() {
+  function normalizeTeamSport(team) {
+    return team?.sport && App.config.SPORT_MAP.has(team.sport) ? team.sport : 'soccer';
+  }
+
+  function getFollowedTeams(sportId = null) {
     const raw = safeGetItem(KEYS.FOLLOWED);
     if (!raw) return [];
     try {
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
+      if (!Array.isArray(parsed)) return [];
+      const normalized = parsed.map((t) => ({ ...t, sport: normalizeTeamSport(t) }));
+      if (sportId) {
+        return normalized.filter((t) => t.sport === sportId);
+      }
+      return normalized;
     } catch {
       return [];
     }
@@ -53,15 +65,20 @@
     safeSetItem(KEYS.FOLLOWED, JSON.stringify(list));
   }
 
-  function isTeamFollowed(teamId) {
+  function isTeamFollowed(teamId, sportId = null) {
     const idStr = String(teamId);
-    return getFollowedTeams().some((team) => String(team.id) === idStr);
+    const list = getFollowedTeams();
+    if (sportId) {
+      return list.some((team) => String(team.id) === idStr && team.sport === sportId);
+    }
+    return list.some((team) => String(team.id) === idStr);
   }
 
   function toggleFollowTeam(team) {
     const idStr = String(team.id);
+    const sport = normalizeTeamSport(team);
     const current = getFollowedTeams();
-    const existsIndex = current.findIndex((item) => String(item.id) === idStr);
+    const existsIndex = current.findIndex((item) => String(item.id) === idStr && item.sport === sport);
 
     if (existsIndex >= 0) {
       const next = current.toSpliced(existsIndex, 1);
@@ -75,13 +92,101 @@
       shortName: team.shortName || team.name || 'Equipo',
       abbreviation: team.abbreviation || team.abbr || '',
       logo: team.logo || '',
+      sport,
       leagueSlug: team.leagueSlug || 'all',
-      leagueName: team.leagueName || 'Fútbol',
+      leagueName: team.leagueName || App.config.getSportMeta(sport).name,
     };
 
     const next = [...current, entry];
     saveFollowedTeams(next);
     return { followed: true, teams: next };
+  }
+
+  // === Deportes favoritos, visibles y deporte activo ===
+  function getDefaultEnabledSports() {
+    return App.config.SPORTS.map((s) => s.id);
+  }
+
+  function getFavoriteSports() {
+    const raw = safeGetItem(KEYS.FAVORITE_SPORTS);
+    if (!raw) return ['soccer'];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return ['soccer'];
+      return parsed.filter((id) => App.config.SPORT_MAP.has(id));
+    } catch {
+      return ['soccer'];
+    }
+  }
+
+  function saveFavoriteSports(ids) {
+    const valid = ids.filter((id) => App.config.SPORT_MAP.has(id));
+    safeSetItem(KEYS.FAVORITE_SPORTS, JSON.stringify(valid));
+    return valid;
+  }
+
+  function toggleFavoriteSport(sportId) {
+    if (!App.config.SPORT_MAP.has(sportId)) {
+      return { favorite: false, sports: getFavoriteSports() };
+    }
+    const current = getFavoriteSports();
+    const idx = current.indexOf(sportId);
+    if (idx >= 0) {
+      const next = current.toSpliced(idx, 1);
+      saveFavoriteSports(next);
+      return { favorite: false, sports: next };
+    }
+    // Al marcar favorito también aseguramos que el deporte esté visible en la barra
+    const enabled = getEnabledSports();
+    if (!enabled.includes(sportId)) {
+      saveEnabledSports([...enabled, sportId]);
+    }
+    const next = [...current, sportId];
+    saveFavoriteSports(next);
+    return { favorite: true, sports: next };
+  }
+
+  function getEnabledSports() {
+    const defaults = getDefaultEnabledSports();
+    const raw = safeGetItem(KEYS.ENABLED_SPORTS);
+    if (!raw) return defaults;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return defaults;
+      const valid = parsed.filter((id) => App.config.SPORT_MAP.has(id));
+      return valid.length > 0 ? valid : defaults;
+    } catch {
+      return defaults;
+    }
+  }
+
+  function saveEnabledSports(ids) {
+    const valid = Array.from(new Set(ids.filter((id) => App.config.SPORT_MAP.has(id))));
+    const next = valid.length > 0 ? valid : ['soccer'];
+    safeSetItem(KEYS.ENABLED_SPORTS, JSON.stringify(next));
+    return next;
+  }
+
+  function getOrderedVisibleSports() {
+    const enabled = getEnabledSports();
+    const favSet = new Set(getFavoriteSports());
+    const ordered = enabled.toSorted((a, b) => (favSet.has(a) ? 0 : 1) - (favSet.has(b) ? 0 : 1));
+    return ordered.map((id) => App.config.SPORT_MAP.get(id)).filter(Boolean);
+  }
+
+  function getActiveSport() {
+    const saved = safeGetItem(KEYS.ACTIVE_SPORT);
+    const enabled = getEnabledSports();
+    if (saved && enabled.includes(saved)) return saved;
+    const favs = getFavoriteSports();
+    const firstFav = favs.find((id) => enabled.includes(id));
+    return firstFav || enabled[0] || 'soccer';
+  }
+
+  function setActiveSport(sportId) {
+    if (App.config.SPORT_MAP.has(sportId)) {
+      safeSetItem(KEYS.ACTIVE_SPORT, sportId);
+    }
   }
 
   function getFavoriteLeagues() {
@@ -245,9 +350,11 @@
       .filter(Boolean);
   }
 
-  function replaceSyncedState({ teams, favoriteLeagues, preferences }) {
+  function replaceSyncedState({ teams, favoriteLeagues, favoriteSports, enabledSports, preferences }) {
     if (Array.isArray(teams)) saveFollowedTeams(teams);
     if (Array.isArray(favoriteLeagues)) saveFavoriteLeagues(favoriteLeagues);
+    if (Array.isArray(favoriteSports)) saveFavoriteSports(favoriteSports);
+    if (Array.isArray(enabledSports) && enabledSports.length > 0) saveEnabledSports(enabledSports);
     if (preferences && typeof preferences === 'object') savePreferences(preferences);
   }
 
@@ -259,6 +366,14 @@
     getFavoriteLeagues,
     isLeagueFavorite,
     toggleFavoriteLeague,
+    getFavoriteSports,
+    saveFavoriteSports,
+    toggleFavoriteSport,
+    getEnabledSports,
+    saveEnabledSports,
+    getOrderedVisibleSports,
+    getActiveSport,
+    setActiveSport,
     replaceSyncedState,
     cacheGet,
     cacheSet,

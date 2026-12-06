@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="El Marcador: tu edición diaria personal de fútbol con partidos de hoy, resultados pasados, tablas de posiciones, alineaciones, seguimiento de equipos y buscador global.">
+  <meta name="description" content="El Marcador: tu edición diaria personal multideporte con fútbol, NBA, MLB, NFL, NHL, Tenis, Fórmula 1 y UFC en vivo, resultados, tablas y tus favoritos.">
   <meta name="theme-color" content="#14532d">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -27,7 +27,7 @@
       root.dataset.theme = theme;
     })();
   </script>
-  <title>El Marcador — Partidos del día, posiciones y tus equipos</title>
+  <title>El Marcador — Deportes en vivo, tablas y tus favoritos</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -39,6 +39,7 @@
   <script defer src="js/storage.js"></script>
   <script defer src="js/cloud.js"></script>
   <script defer src="js/api.js"></script>
+  <script defer src="js/multisport-api.js"></script>
   <script defer src="js/dom.js"></script>
   <script defer src="js/app.js"></script>
 </head>
@@ -80,7 +81,7 @@
             </svg>
             <span class="auth-btn-label">Entrar</span>
           </button>
-          <button type="button" class="icon-btn" id="settings-btn" aria-label="Personalizar ligas y alertas">
+          <button type="button" class="icon-btn" id="settings-btn" aria-label="Personalizar deportes, ligas y alertas">
             <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="4" y1="21" x2="4" y2="14"/>
               <line x1="4" y1="10" x2="4" y2="3"/>
@@ -140,14 +141,14 @@
           </span>
           <span class="brand-text">
             <strong class="brand-title">El Marcador</strong>
-            <span class="brand-subtitle">Edición diaria · Europa y Latinoamérica</span>
+            <span class="brand-subtitle" id="brand-subtitle">Edición diaria multideporte · Fútbol</span>
           </span>
         </a>
       </div>
 
-      <search class="quick-search" aria-label="Buscar equipos y jugadores de fútbol">
+      <search class="quick-search" aria-label="Buscar equipos y deportistas">
         <form id="header-search-form" class="search-form" role="search">
-          <label for="header-search-input" class="visually-hidden">Buscar equipo o jugador de fútbol</label>
+          <label for="header-search-input" class="visually-hidden">Buscar equipo o deportista</label>
           <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="8"/>
             <line x1="21" y1="21" x2="16.65" y2="16.65"/>
@@ -164,6 +165,10 @@
         </form>
       </search>
     </div>
+
+    <nav class="sport-bar" aria-label="Selector de deportes">
+      <div class="container sport-bar-inner" id="sport-bar-list"></div>
+    </nav>
 
     <nav class="primary-nav" aria-label="Secciones principales">
       <div class="container nav-inner">
@@ -301,7 +306,7 @@
         <div class="section-header">
           <div>
             <h1 id="following-heading" class="section-title">Mis equipos</h1>
-            <p class="section-subtitle">Últimos resultados, racha y próximos partidos de los clubes que sigues.</p>
+            <p id="following-subtitle" class="section-subtitle">Últimos resultados, racha y próximos partidos de los equipos que sigues.</p>
           </div>
           <button type="button" class="btn-secondary" id="go-to-search-btn">Añadir equipo</button>
         </div>
@@ -313,7 +318,7 @@
         <div class="section-header">
           <div>
             <h1 id="search-heading" class="section-title">Buscar equipos y jugadores</h1>
-            <p class="section-subtitle">Encuentra clubes, selecciones o futbolistas del mundo para ver su ficha y estadísticas.</p>
+            <p id="search-subtitle" class="section-subtitle">Encuentra equipos o deportistas para ver su ficha y estadísticas.</p>
           </div>
           <div class="lineup-view-toggle" id="search-mode-toggle" role="group" aria-label="Tipo de búsqueda">
             <button type="button" class="lineup-view-btn" data-action="set-search-mode" data-search-mode="all" aria-pressed="true">Todo</button>
@@ -324,7 +329,7 @@
 
         <search class="search-panel">
           <form id="page-search-form" class="search-panel-form" role="search">
-            <label for="page-search-input" class="search-panel-label">Nombre del jugador, club o país</label>
+            <label for="page-search-input" id="search-panel-label" class="search-panel-label">Nombre del jugador o equipo</label>
             <div class="search-panel-row">
               <input
                 type="search"
@@ -354,7 +359,7 @@
         <div id="sidebar-following-list" class="sidebar-following-list"></div>
       </section>
 
-      <section class="sidebar-card" aria-labelledby="sidebar-fav-leagues-title">
+      <section class="sidebar-card" id="sidebar-fav-leagues-card" aria-labelledby="sidebar-fav-leagues-title">
         <div class="sidebar-card-head">
           <h2 id="sidebar-fav-leagues-title" class="sidebar-title">Ligas favoritas</h2>
         </div>
@@ -441,7 +446,7 @@
       <div class="dialog-header">
         <div>
           <p class="dialog-kicker">Preferencias locales</p>
-          <h2 id="settings-dialog-title" class="dialog-title">Personalizar ligas y alertas</h2>
+          <h2 id="settings-dialog-title" class="dialog-title">Personalizar deportes, ligas y alertas</h2>
         </div>
         <button type="button" class="dialog-close-btn" data-dialog-close aria-label="Cerrar configuración">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">

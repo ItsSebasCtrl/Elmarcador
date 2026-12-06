@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "El Marcador — Edición diaria de fútbol",
+  "name": "El Marcador — Edición diaria multideporte",
   "short_name": "El Marcador",
-  "description": "Partidos del día, resultados pasados, tablas de posiciones, alineaciones y seguimiento de tus equipos de fútbol.",
+  "description": "Fútbol, NBA, MLB, NFL, NHL, Tenis, Fórmula 1 y UFC en vivo: resultados, posiciones, estadísticas y seguimiento de tus favoritos.",
   "lang": "es",
   "start_url": "./",
   "scope": "./",

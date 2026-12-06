@@ -58,12 +58,14 @@
   function sanitizeTeamForCloud(t) {
     const rawLogo = String(t?.logo || '').trim();
     const safeLogo = /^https?:\/\//i.test(rawLogo) ? rawLogo.slice(0, 512) : '';
+    const sport = t?.sport && App.config.SPORT_MAP.has(t.sport) ? t.sport : 'soccer';
     return {
       id: String(t?.id || '').slice(0, 64),
       name: String(t?.name || t?.shortName || 'Equipo').slice(0, 120),
       shortName: String(t?.shortName || t?.name || 'Equipo').slice(0, 120),
       abbreviation: String(t?.abbreviation || t?.abbr || '').slice(0, 20),
       logo: safeLogo,
+      sport,
       leagueSlug: String(t?.leagueSlug || 'all').slice(0, 64),
       leagueName: String(t?.leagueName || 'Fútbol').slice(0, 120),
     };
@@ -72,11 +74,12 @@
   function buildProfileData() {
     const prefs = App.storage.getPreferences();
     const validSlugs = new Set(App.config.LEAGUES.map((l) => l.slug));
+    const validSports = App.config.SPORT_MAP;
 
     const teams = App.storage
       .getFollowedTeams()
       .filter((t) => t && t.id && (t.name || t.shortName))
-      .slice(0, 40)
+      .slice(0, 60)
       .map(sanitizeTeamForCloud);
 
     const favoriteLeagues = App.storage
@@ -94,12 +97,26 @@
 
     const fallbackLeagues = App.config.LEAGUES.map((l) => l.slug);
 
+    const favoriteSports = App.storage
+      .getFavoriteSports()
+      .filter((s) => validSports.has(s))
+      .slice(0, 12);
+
+    const enabledSports = App.storage
+      .getEnabledSports()
+      .filter((s) => validSports.has(s))
+      .slice(0, 12);
+
+    const fallbackSports = App.config.SPORTS.map((s) => s.id);
+
     return {
       version: 1,
       teams,
       favoriteLeagues,
       enabledLeagues: enabledLeagues.length > 0 ? enabledLeagues : fallbackLeagues,
       leagueOrder: leagueOrder.length > 0 ? leagueOrder : fallbackLeagues,
+      favoriteSports,
+      enabledSports: enabledSports.length > 0 ? enabledSports : fallbackSports,
       alertsEnabled: Boolean(prefs.alertsEnabled),
       alertSound: Boolean(prefs.alertSound),
       alertScope: prefs.alertScope === 'all' ? 'all' : 'following',
@@ -108,10 +125,12 @@
 
   function computeDataSignature(data) {
     return JSON.stringify({
-      t: (data.teams || []).map((x) => x.id),
+      t: (data.teams || []).map((x) => `${x.sport || 'soccer'}:${x.id}`),
       f: data.favoriteLeagues || [],
       e: data.enabledLeagues || [],
       o: data.leagueOrder || [],
+      fs: data.favoriteSports || [],
+      es: data.enabledSports || [],
       a: [Boolean(data.alertsEnabled), Boolean(data.alertSound), data.alertScope || 'following'],
     });
   }
@@ -154,12 +173,19 @@
     isApplyingRemote = true;
     try {
       const validSlugs = new Set(App.config.LEAGUES.map((l) => l.slug));
+      const validSports = App.config.SPORT_MAP;
       const teams = Array.isArray(data.teams)
-        ? data.teams.filter((t) => t && t.id && t.name).slice(0, 40).map(sanitizeTeamForCloud)
+        ? data.teams.filter((t) => t && t.id && t.name).slice(0, 60).map(sanitizeTeamForCloud)
         : [];
       const favLeagues = Array.isArray(data.favoriteLeagues)
         ? data.favoriteLeagues.filter((s) => validSlugs.has(s))
         : [];
+      const favoriteSports = Array.isArray(data.favoriteSports)
+        ? data.favoriteSports.filter((s) => validSports.has(s))
+        : undefined;
+      const enabledSports = Array.isArray(data.enabledSports) && data.enabledSports.length > 0
+        ? data.enabledSports.filter((s) => validSports.has(s))
+        : undefined;
 
       const currentPrefs = App.storage.getPreferences();
       const nextPrefs = {
@@ -179,6 +205,8 @@
       App.storage.replaceSyncedState({
         teams,
         favoriteLeagues: favLeagues,
+        favoriteSports,
+        enabledSports,
         preferences: nextPrefs,
       });
 
@@ -244,13 +272,15 @@
 
   function mergeLocalIntoCloudData(localData, cloudData) {
     const validSlugs = new Set(App.config.LEAGUES.map((l) => l.slug));
+    const validSports = App.config.SPORT_MAP;
 
     const teamMap = new Map();
     for (const t of [...(cloudData.teams || []), ...(localData.teams || [])]) {
       if (!t || !t.id || !t.name) continue;
-      const idStr = String(t.id);
-      if (!teamMap.has(idStr) && teamMap.size < 40) {
-        teamMap.set(idStr, sanitizeTeamForCloud(t));
+      const clean = sanitizeTeamForCloud(t);
+      const key = `${clean.sport}:${clean.id}`;
+      if (!teamMap.has(key) && teamMap.size < 60) {
+        teamMap.set(key, clean);
       }
     }
 
@@ -258,6 +288,16 @@
     for (const s of [...(cloudData.favoriteLeagues || []), ...(localData.favoriteLeagues || [])]) {
       if (validSlugs.has(s) && favSet.size < 20) favSet.add(s);
     }
+
+    const favSportSet = new Set();
+    for (const s of [...(cloudData.favoriteSports || []), ...(localData.favoriteSports || [])]) {
+      if (validSports.has(s) && favSportSet.size < 12) favSportSet.add(s);
+    }
+
+    const enabledSports =
+      Array.isArray(cloudData.enabledSports) && cloudData.enabledSports.length > 0
+        ? cloudData.enabledSports.filter((s) => validSports.has(s))
+        : localData.enabledSports;
 
     const merged = {
       version: 1,
@@ -271,6 +311,8 @@
         Array.isArray(cloudData.leagueOrder) && cloudData.leagueOrder.length > 0
           ? cloudData.leagueOrder
           : localData.leagueOrder,
+      favoriteSports: Array.from(favSportSet),
+      enabledSports: enabledSports.length > 0 ? enabledSports : localData.enabledSports,
       alertsEnabled: Boolean(cloudData.alertsEnabled),
       alertSound: cloudData.alertSound !== undefined ? Boolean(cloudData.alertSound) : true,
       alertScope: cloudData.alertScope === 'all' ? 'all' : 'following',

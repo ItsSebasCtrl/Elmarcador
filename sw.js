@@ -1,4 +1,4 @@
-const CACHE_NAME = 'elmarcador-shell-v19';
+const CACHE_NAME = 'elmarcador-shell-v20';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const SHELL_ASSETS = [
   './js/storage.js',
   './js/cloud.js',
   './js/api.js',
+  './js/multisport-api.js',
   './js/dom.js',
   './js/app.js',
   './manifest.webmanifest',

@@ -62,6 +62,102 @@
     return svg;
   }
 
+  function createSportIconSvg(sportId) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('class', 'sport-pill-icon');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const add = (tag, attrs) => {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+      svg.appendChild(node);
+    };
+
+    if (sportId === 'basketball') {
+      add('circle', { cx: 12, cy: 12, r: 9 });
+      add('line', { x1: 3, y1: 12, x2: 21, y2: 12 });
+      add('line', { x1: 12, y1: 3, x2: 12, y2: 21 });
+      add('path', { d: 'M5.6 5.6a10 10 0 0 1 0 12.8' });
+      add('path', { d: 'M18.4 5.6a10 10 0 0 0 0 12.8' });
+    } else if (sportId === 'baseball') {
+      add('circle', { cx: 12, cy: 12, r: 9 });
+      add('path', { d: 'M7 5.2a9 9 0 0 1 0 13.6' });
+      add('path', { d: 'M17 5.2a9 9 0 0 0 0 13.6' });
+    } else if (sportId === 'football') {
+      add('ellipse', { cx: 12, cy: 12, rx: 9.5, ry: 6, transform: 'rotate(-30 12 12)' });
+      add('line', { x1: 9, y1: 13.7, x2: 15, y2: 10.3 });
+      add('line', { x1: 10.5, y1: 11.4, x2: 11.7, y2: 13.5 });
+      add('line', { x1: 12.3, y1: 10.4, x2: 13.5, y2: 12.5 });
+    } else if (sportId === 'hockey') {
+      add('path', { d: 'M17 4l-7 13a2 2 0 0 1-1.8 1H5v-2.5h3.2' });
+      add('ellipse', { cx: 16.5, cy: 18, rx: 3.5, ry: 1.8 });
+    } else if (sportId === 'tennis') {
+      add('circle', { cx: 12, cy: 12, r: 9 });
+      add('path', { d: 'M4.5 8.5a7.5 7.5 0 0 0 7.5 7.5' });
+      add('path', { d: 'M19.5 15.5a7.5 7.5 0 0 0-7.5-7.5' });
+    } else if (sportId === 'racing') {
+      add('path', { d: 'M5 21V4' });
+      add('path', { d: 'M5 5h13l-2.5 4L18 13H5' });
+      add('line', { x1: 9.5, y1: 5, x2: 9.5, y2: 13 });
+      add('line', { x1: 13.5, y1: 5, x2: 13.5, y2: 13 });
+      add('line', { x1: 5, y1: 9, x2: 15.5, y2: 9 });
+    } else if (sportId === 'mma') {
+      add('polygon', { points: '8.2,3 15.8,3 21,8.2 21,15.8 15.8,21 8.2,21 3,15.8 3,8.2' });
+      add('circle', { cx: 12, cy: 12, r: 3.2 });
+    } else {
+      // Fútbol (default)
+      add('circle', { cx: 12, cy: 12, r: 9 });
+      add('polygon', { points: '12,7.2 16.4,10.4 14.7,15.6 9.3,15.6 7.6,10.4' });
+    }
+    return svg;
+  }
+
+  function createSportBarItems(visibleSports, activeSportId, favoriteSportSet = new Set()) {
+    const pills = visibleSports.map((sport) => {
+      const isActive = sport.id === activeSportId;
+      const isFav = favoriteSportSet.has(sport.id);
+      return el(
+        'button',
+        {
+          type: 'button',
+          className: [
+            'sport-pill',
+            isActive ? 'is-active' : '',
+            isFav ? 'is-fav-sport' : '',
+          ].filter(Boolean).join(' '),
+          ariaCurrent: isActive ? 'true' : undefined,
+          ariaLabel: `${sport.name}${isFav ? ' (favorito)' : ''}`,
+          dataset: { action: 'select-sport', sportId: sport.id },
+        },
+        createSportIconSvg(sport.id),
+        el('span', { text: sport.shortName }),
+        isFav ? el('span', { className: 'sport-pill-star', text: '★', 'aria-hidden': 'true' }) : null,
+      );
+    });
+
+    const manageBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'sport-manage-btn',
+        ariaLabel: 'Elegir mis deportes favoritos y visibles',
+        dataset: { action: 'open-settings-sports' },
+      },
+      el('span', { className: 'sport-manage-plus', text: '+', 'aria-hidden': 'true' }),
+      el('span', { text: 'Deportes' }),
+    );
+
+    return [...pills, manageBtn];
+  }
+
   function getInitials(team) {
     const abbr = String(team?.abbr || team?.abbreviation || '').trim();
     if (abbr && abbr.length <= 3) return abbr.toUpperCase();
@@ -139,8 +235,9 @@
     return `${match.home.name} ${match.home.score} - ${match.away.score} ${match.away.name}, ${match.statusText}, ${match.leagueName}. Ver detalle del partido.`;
   }
 
-  function createTeamStarButton(team, leagueSlug, leagueName, isFollowed) {
+  function createTeamStarButton(team, leagueSlug, leagueName, isFollowed, sportId = 'soccer') {
     const label = isFollowed ? `Dejar de seguir a ${team.name}` : `Seguir a ${team.name}`;
+    const sport = team.sport || sportId || 'soccer';
     return el(
       'button',
       {
@@ -150,13 +247,14 @@
         ariaPressed: isFollowed ? 'true' : 'false',
         dataset: {
           action: 'toggle-follow',
+          sport,
           teamId: team.id,
           teamName: team.name,
           teamShort: team.shortName || team.name,
           teamAbbr: team.abbr || team.abbreviation || '',
           teamLogo: team.logo || '',
           leagueSlug: leagueSlug || 'all',
-          leagueName: leagueName || 'Fútbol',
+          leagueName: leagueName || App.config.getSportMeta(sport).name,
         },
       },
       createStarSvg(isFollowed),
@@ -165,8 +263,13 @@
 
   function createMatchRow(match, followedSet, options = {}) {
     const { showDateLabel = false } = options;
-    const homeFollowed = followedSet.has(String(match.home.id));
-    const awayFollowed = followedSet.has(String(match.away.id));
+    const sport = match.sport || 'soccer';
+    const isRacing = match.kind === 'racing-session';
+    const isAthleteMatch = Boolean(match.isAthleteMatch);
+    const canFollowTeams = !isRacing && !isAthleteMatch && App.config.getSportMeta(sport).supportsFollowTeams;
+
+    const homeFollowed = canFollowTeams && followedSet.has(String(match.home.id));
+    const awayFollowed = canFollowTeams && followedSet.has(String(match.away.id));
     const anyFollowed = homeFollowed || awayFollowed;
 
     const statusColChildren = [createStatusChip(match)];
@@ -188,7 +291,7 @@
           homeFollowed ? 'is-followed' : '',
         ].filter(Boolean).join(' '),
       },
-      createCrest(match.home, 24),
+      isRacing ? (match.home.logo ? createCrest(match.home, 20) : null) : createCrest(match.home, 24),
       el('span', { className: 'team-name', text: match.home.name }),
     );
 
@@ -199,38 +302,49 @@
           'team-line',
           match.away.winner ? 'is-winner' : '',
           awayFollowed ? 'is-followed' : '',
+          isRacing ? 'is-subline' : '',
         ].filter(Boolean).join(' '),
       },
-      createCrest(match.away, 24),
+      isRacing ? null : createCrest(match.away, 24),
       el('span', { className: 'team-name', text: match.away.name }),
     );
 
     const formatScoreCell = (side) => {
-      if (match.state === 'pre') return '–';
+      if (isRacing) return side.score || '';
+      if (match.state === 'pre') return side.score && isAthleteMatch ? side.score : '–';
       const base = side.score === '' ? '0' : side.score;
       return side.shootoutScore ? `${base} (${side.shootoutScore})` : base;
     };
 
-    const scoreBox = el(
-      'span',
-      { className: 'match-scores', 'aria-hidden': 'true' },
-      el('span', {
-        className: [
-          'score-val',
-          match.state === 'in' ? 'is-live' : '',
-          match.home.winner ? 'is-winner' : '',
-        ].filter(Boolean).join(' '),
-        text: formatScoreCell(match.home),
-      }),
-      el('span', {
-        className: [
-          'score-val',
-          match.state === 'in' ? 'is-live' : '',
-          match.away.winner ? 'is-winner' : '',
-        ].filter(Boolean).join(' '),
-        text: formatScoreCell(match.away),
-      }),
-    );
+    const scoreBox = isRacing
+      ? el(
+          'span',
+          { className: 'match-scores is-racing-scores', 'aria-hidden': 'true' },
+          el('span', {
+            className: `score-val is-racing-leader${match.state === 'in' ? ' is-live' : ''}`,
+            text: match.home.score || 'Ver parrilla',
+          }),
+        )
+      : el(
+          'span',
+          { className: `match-scores${isAthleteMatch ? ' is-wide-scores' : ''}`, 'aria-hidden': 'true' },
+          el('span', {
+            className: [
+              'score-val',
+              match.state === 'in' ? 'is-live' : '',
+              match.home.winner ? 'is-winner' : '',
+            ].filter(Boolean).join(' '),
+            text: formatScoreCell(match.home),
+          }),
+          el('span', {
+            className: [
+              'score-val',
+              match.state === 'in' ? 'is-live' : '',
+              match.away.winner ? 'is-winner' : '',
+            ].filter(Boolean).join(' '),
+            text: formatScoreCell(match.away),
+          }),
+        );
 
     const mainBtn = el(
       'button',
@@ -247,17 +361,23 @@
       scoreBox,
     );
 
-    const quickFollowCol = el(
-      'div',
-      { className: 'match-quick-follow' },
-      createTeamStarButton(match.home, match.leagueSlug, match.leagueName, homeFollowed),
-      createTeamStarButton(match.away, match.leagueSlug, match.leagueName, awayFollowed),
-    );
+    const quickFollowCol = canFollowTeams
+      ? el(
+          'div',
+          { className: 'match-quick-follow' },
+          createTeamStarButton(match.home, match.leagueSlug, match.leagueName, homeFollowed, sport),
+          createTeamStarButton(match.away, match.leagueSlug, match.leagueName, awayFollowed, sport),
+        )
+      : null;
 
     return el(
       'li',
       {
-        className: `match-row${anyFollowed ? ' is-followed-match' : ''}`,
+        className: [
+          'match-row',
+          anyFollowed ? 'is-followed-match' : '',
+          !canFollowTeams ? 'is-no-follow' : '',
+        ].filter(Boolean).join(' '),
       },
       el('div', { className: 'match-status-col' }, ...statusColChildren),
       mainBtn,
@@ -287,15 +407,20 @@
   }
 
   function createLeagueGroup(leagueName, region, matches, followedSet, options = {}) {
-    const { showDateLabel = false, leagueSlug = '', isFavoriteLeague = false } = options;
+    const { showDateLabel = false, leagueSlug = '', isFavoriteLeague = false, sportId = '' } = options;
+    const resolvedSport = sportId || matches[0]?.sport || 'soccer';
+    const sportMeta = App.config.getSportMeta(resolvedSport);
     const list = el(
       'ul',
       { className: 'match-list' },
       ...matches.map((m) => createMatchRow(m, followedSet, { showDateLabel })),
     );
 
-    const countText = matches.length === 1 ? '1 partido' : `${matches.length} partidos`;
-    const canStarLeague = Boolean(leagueSlug && App.config.LEAGUE_MAP.has(leagueSlug));
+    const countText =
+      matches.length === 1
+        ? `1 ${sportMeta.eventUnit}`
+        : `${matches.length} ${sportMeta.eventUnitPlural}`;
+    const canStarLeague = Boolean(resolvedSport === 'soccer' && leagueSlug && App.config.LEAGUE_MAP.has(leagueSlug));
 
     return el(
       'article',
@@ -325,6 +450,8 @@
   }
 
   function createTeamCard(team, isFollowed) {
+    const sport = team.sport || 'soccer';
+    const sportMeta = App.config.getSportMeta(sport);
     const openBtn = el(
       'button',
       {
@@ -332,13 +459,14 @@
         className: 'team-card-open',
         dataset: {
           action: 'open-team',
+          sport,
           teamId: team.id,
           teamName: team.name,
           teamShort: team.shortName || team.name,
           teamAbbr: team.abbreviation || team.abbr || '',
           teamLogo: team.logo || '',
           leagueSlug: team.leagueSlug || 'all',
-          leagueName: team.leagueName || 'Fútbol',
+          leagueName: team.leagueName || sportMeta.name,
         },
       },
       createCrest(team, 34),
@@ -346,7 +474,7 @@
         'span',
         {},
         el('span', { className: 'team-card-name', text: team.name }),
-        el('span', { className: 'team-card-meta', text: team.leagueName || 'Fútbol' }),
+        el('span', { className: 'team-card-meta', text: team.leagueName || sportMeta.name }),
       ),
     );
 
@@ -358,13 +486,14 @@
         ariaPressed: isFollowed ? 'true' : 'false',
         dataset: {
           action: 'toggle-follow',
+          sport,
           teamId: team.id,
           teamName: team.name,
           teamShort: team.shortName || team.name,
           teamAbbr: team.abbreviation || team.abbr || '',
           teamLogo: team.logo || '',
           leagueSlug: team.leagueSlug || 'all',
-          leagueName: team.leagueName || 'Fútbol',
+          leagueName: team.leagueName || sportMeta.name,
         },
       },
       createStarSvg(isFollowed),
@@ -375,6 +504,8 @@
   }
 
   function createSidebarTeamItem(team, isFollowed) {
+    const sport = team.sport || 'soccer';
+    const sportMeta = App.config.getSportMeta(sport);
     const openBtn = el(
       'button',
       {
@@ -382,13 +513,14 @@
         className: 'sidebar-team-btn',
         dataset: {
           action: 'open-team',
+          sport,
           teamId: team.id,
           teamName: team.name,
           teamShort: team.shortName || team.name,
           teamAbbr: team.abbreviation || team.abbr || '',
           teamLogo: team.logo || '',
           leagueSlug: team.leagueSlug || 'all',
-          leagueName: team.leagueName || 'Fútbol',
+          leagueName: team.leagueName || sportMeta.name,
         },
       },
       createCrest(team, 24),
@@ -396,7 +528,7 @@
         'span',
         { className: 'sidebar-team-info' },
         el('span', { className: 'sidebar-team-name', text: team.name }),
-        el('span', { className: 'sidebar-team-league', text: team.leagueName || 'Fútbol' }),
+        el('span', { className: 'sidebar-team-league', text: team.leagueName || sportMeta.name }),
       ),
     );
 
@@ -404,7 +536,7 @@
       'div',
       { className: 'sidebar-team-item' },
       openBtn,
-      createTeamStarButton(team, team.leagueSlug, team.leagueName, isFollowed),
+      createTeamStarButton(team, team.leagueSlug, team.leagueName, isFollowed, sport),
     );
   }
 
@@ -438,8 +570,13 @@
     };
   }
 
-  function createFollowedTeamCard(team, scheduleEntry) {
+  function createFollowedTeamCard(team, scheduleEntry, options = {}) {
     const { loading, error, data } = scheduleEntry || { loading: true };
+    const { showSportTag = false } = options;
+    const sport = team.sport || 'soccer';
+    const sportMeta = App.config.getSportMeta(sport);
+    const leagueLabel = data?.team?.standingSummary || team.leagueName || sportMeta.name;
+    const subtitleText = showSportTag ? `${sportMeta.shortName} · ${leagueLabel}` : leagueLabel;
 
     const top = el(
       'div',
@@ -454,7 +591,7 @@
           el('h2', { className: 'followed-team-name', text: team.name }),
           el('p', {
             className: 'followed-team-league',
-            text: data?.team?.standingSummary || team.leagueName || 'Fútbol',
+            text: subtitleText,
           }),
         ),
       ),
@@ -535,13 +672,14 @@
         text: 'Ver historial y próximos',
         dataset: {
           action: 'open-team',
+          sport,
           teamId: team.id,
           teamName: team.name,
           teamShort: team.shortName || team.name,
           teamAbbr: team.abbreviation || '',
           teamLogo: team.logo || '',
           leagueSlug: team.leagueSlug || 'all',
-          leagueName: team.leagueName || 'Fútbol',
+          leagueName: team.leagueName || sportMeta.name,
         },
       }),
       el('button', {
@@ -551,13 +689,14 @@
         text: 'Dejar de seguir',
         dataset: {
           action: 'toggle-follow',
+          sport,
           teamId: team.id,
           teamName: team.name,
           teamShort: team.shortName || team.name,
           teamAbbr: team.abbreviation || '',
           teamLogo: team.logo || '',
           leagueSlug: team.leagueSlug || 'all',
-          leagueName: team.leagueName || 'Fútbol',
+          leagueName: team.leagueName || sportMeta.name,
         },
       }),
     );
@@ -1050,6 +1189,170 @@
       commentaryFilter = 'all',
     } = options;
     const frag = document.createDocumentFragment();
+    const sport = match.sport || 'soccer';
+    const sportMeta = App.config.getSportMeta(sport);
+
+    // === Caso 1: Sesión de Fórmula 1 (clasificación completa de pilotos) ===
+    if (match.kind === 'racing-session') {
+      const grid = Array.isArray(match.grid) ? match.grid : [];
+      const hero = el(
+        'div',
+        { className: 'scoreboard-hero is-racing-hero' },
+        el(
+          'div',
+          { className: 'hero-score-block' },
+          createStatusChip(match),
+          el('p', { className: 'hero-racing-title', text: match.sessionLabel || match.home.name }),
+          el('p', {
+            className: 'hero-venue',
+            text: [
+              match.dateKeyLocal ? App.config.formatMediumDate(match.dateKeyLocal) : '',
+              match.dateIso ? App.config.formatKickoffTime(match.dateIso) : '',
+            ].filter(Boolean).join(' · '),
+          }),
+          match.venue ? el('p', { className: 'hero-venue', text: match.venue }) : null,
+        ),
+      );
+      frag.appendChild(hero);
+
+      if (grid.length > 0) {
+        const rows = grid.map((d) => {
+          const rankClass = d.pos <= 3 ? `leader-rank is-top-${d.pos}` : 'leader-rank';
+          return el(
+            'li',
+            { className: `f1-grid-row${d.pos <= 3 ? ' is-podium' : ''}` },
+            el('span', { className: rankClass, text: String(d.pos) }),
+            d.flagUrl
+              ? el('img', {
+                  className: 'player-flag-mini',
+                  src: d.flagUrl,
+                  alt: '',
+                  width: 18,
+                  height: 13,
+                  loading: 'lazy',
+                  decoding: 'async',
+                })
+              : null,
+            el('button', {
+              type: 'button',
+              className: 'leader-player-btn',
+              text: d.name,
+              dataset: {
+                action: 'open-player',
+                playerId: d.id,
+                playerName: d.name,
+                sport: 'racing',
+                leagueSlug: 'f1',
+                teamName: 'Fórmula 1',
+              },
+            }),
+            el('span', { className: 'f1-driver-abbr', text: d.abbr || d.country || '' }),
+          );
+        });
+
+        frag.appendChild(
+          el(
+            'section',
+            { className: 'detail-block' },
+            el('h3', {
+              className: 'detail-heading',
+              text: match.state === 'pre' ? `Parrilla prevista (${grid.length} pilotos)` : `Clasificación de la sesión (${grid.length} pilotos)`,
+            }),
+            el('ol', { className: 'f1-grid-list' }, ...rows),
+          ),
+        );
+      } else {
+        frag.appendChild(el('p', { className: 'sidebar-hint', text: 'Aún no hay clasificación registrada para esta sesión.' }));
+      }
+      return frag;
+    }
+
+    // === Caso 2: Tenis (ATP/WTA) y MMA (UFC) — duelo individual entre atletas ===
+    if (match.isAthleteMatch) {
+      const buildAthleteHero = (side) =>
+        el(
+          'div',
+          { className: 'hero-team' },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'hero-team-trigger',
+              dataset: {
+                action: 'open-player',
+                playerId: side.id,
+                playerName: side.shortName || side.name,
+                sport,
+                leagueSlug: match.leagueSlug || sportMeta.defaultLeague,
+                teamName: match.leagueName || sportMeta.name,
+              },
+            },
+            createCrest(side, 52),
+            el('span', { className: 'hero-team-name', text: side.name }),
+          ),
+          side.id
+            ? el('button', {
+                type: 'button',
+                className: 'follow-pill-btn',
+                text: 'Ver ficha',
+                dataset: {
+                  action: 'open-player',
+                  playerId: side.id,
+                  playerName: side.shortName || side.name,
+                  sport,
+                  leagueSlug: match.leagueSlug || sportMeta.defaultLeague,
+                  teamName: match.leagueName || sportMeta.name,
+                },
+              })
+            : null,
+        );
+
+      const centerScore =
+        match.sport === 'tennis' && match.state !== 'pre'
+          ? `${match.home.score || '0'}  /  ${match.away.score || '0'}`
+          : match.sport === 'mma' && match.completed
+            ? match.home.winner
+              ? `Ganador: ${match.home.shortName}`
+              : match.away.winner
+                ? `Ganador: ${match.away.shortName}`
+                : 'Final'
+            : 'vs';
+
+      frag.appendChild(
+        el(
+          'div',
+          { className: 'scoreboard-hero' },
+          buildAthleteHero(match.home),
+          el(
+            'div',
+            { className: 'hero-score-block' },
+            createStatusChip(match),
+            el('p', { className: `hero-score${centerScore.length > 10 ? ' is-compact-score' : ''}`, text: centerScore }),
+            match.roundName || match.weightClass
+              ? el('p', { className: 'hero-venue', text: match.roundName || match.weightClass })
+              : null,
+            el('p', {
+              className: 'hero-venue',
+              text: [
+                match.dateKeyLocal ? App.config.formatMediumDate(match.dateKeyLocal) : '',
+                match.dateIso ? App.config.formatKickoffTime(match.dateIso) : '',
+              ].filter(Boolean).join(' · '),
+            }),
+            match.venue ? el('p', { className: 'hero-venue', text: match.venue }) : null,
+          ),
+          buildAthleteHero(match.away),
+        ),
+      );
+
+      frag.appendChild(
+        el('p', {
+          className: 'sidebar-hint',
+          text: 'Toca cualquiera de los nombres arriba para abrir su ficha completa y estadísticas.',
+        }),
+      );
+      return frag;
+    }
+
     const homeFollowed = followedSet.has(String(match.home.id));
     const awayFollowed = followedSet.has(String(match.away.id));
 
@@ -1064,13 +1367,14 @@
             className: 'hero-team-trigger',
             dataset: {
               action: 'open-team',
+              sport,
               teamId: side.id,
               teamName: side.name,
               teamShort: side.shortName || side.name,
               teamAbbr: side.abbr || '',
               teamLogo: side.logo || '',
               leagueSlug: match.leagueSlug || 'all',
-              leagueName: match.leagueName || 'Fútbol',
+              leagueName: match.leagueName || sportMeta.name,
             },
           },
           createCrest(side, 52),
@@ -1084,13 +1388,14 @@
             ariaPressed: isFollowed ? 'true' : 'false',
             dataset: {
               action: 'toggle-follow',
+              sport,
               teamId: side.id,
               teamName: side.name,
               teamShort: side.shortName || side.name,
               teamAbbr: side.abbr || '',
               teamLogo: side.logo || '',
               leagueSlug: match.leagueSlug || 'all',
-              leagueName: match.leagueName || 'Fútbol',
+              leagueName: match.leagueName || sportMeta.name,
             },
           },
           createStarSvg(isFollowed),
@@ -1154,10 +1459,11 @@
     }
 
     const summary = summaryState?.data || {};
+    const isTeamBoxscore = summary.sportKind === 'team-boxscore';
     const tabs = [
       { id: 'summary', label: 'Resumen' },
-      { id: 'lineups', label: 'Alineaciones' },
-      { id: 'commentary', label: 'Relato' },
+      { id: 'lineups', label: isTeamBoxscore ? 'Jugadores' : 'Alineaciones' },
+      { id: 'commentary', label: isTeamBoxscore ? 'Jugadas' : 'Relato' },
       { id: 'form', label: 'Últimos 5' },
     ];
 
@@ -1186,6 +1492,55 @@
     const panelContent = el('div', { className: 'dialog-tabpanel-inner' });
 
     if (activeTab === 'summary') {
+      if (summary.linescores?.headers?.length) {
+        const ls = summary.linescores;
+        const lsTable = el(
+          'div',
+          { className: 'table-wrapper' },
+          el(
+            'table',
+            { className: 'linescore-table' },
+            el(
+              'thead',
+              {},
+              el(
+                'tr',
+                {},
+                el('th', { scope: 'col', text: 'Equipo' }),
+                ...ls.headers.map((h) => el('th', { scope: 'col', text: h })),
+                el('th', { scope: 'col', className: 'col-pts', text: 'TOT' }),
+              ),
+            ),
+            el(
+              'tbody',
+              {},
+              el(
+                'tr',
+                {},
+                el('th', { scope: 'row', text: ls.homeName }),
+                ...ls.headers.map((_, i) => el('td', { text: ls.homeValues[i] ?? '–' })),
+                el('td', { className: 'col-pts', text: ls.homeTotal }),
+              ),
+              el(
+                'tr',
+                {},
+                el('th', { scope: 'row', text: ls.awayName }),
+                ...ls.headers.map((_, i) => el('td', { text: ls.awayValues[i] ?? '–' })),
+                el('td', { className: 'col-pts', text: ls.awayTotal }),
+              ),
+            ),
+          ),
+        );
+        panelContent.appendChild(
+          el(
+            'section',
+            { className: 'detail-block' },
+            el('h3', { className: 'detail-heading', text: 'Marcador por parciales' }),
+            lsTable,
+          ),
+        );
+      }
+
       if (summary.events?.length) {
         const iconTextMap = { goal: '●', yellow: '', red: '' };
         const iconClassMap = { goal: 'is-goal', yellow: 'is-yellow', red: 'is-red' };
@@ -1223,7 +1578,7 @@
             timeline,
           ),
         );
-      } else if (match.state !== 'pre') {
+      } else if (match.state !== 'pre' && !isTeamBoxscore) {
         panelContent.appendChild(
           el(
             'section',
@@ -1284,7 +1639,87 @@
         );
       }
     } else if (activeTab === 'lineups') {
-      const lineups = Array.isArray(summary.lineups) ? summary.lineups : [];
+      if (isTeamBoxscore) {
+        const boxBlocks = Array.isArray(summary.boxscorePlayers) ? summary.boxscorePlayers : [];
+        if (boxBlocks.length === 0) {
+          panelContent.appendChild(
+            el('p', {
+              className: 'sidebar-hint',
+              text:
+                match.state === 'pre'
+                  ? 'Las estadísticas individuales de jugadores aparecerán al iniciar el encuentro.'
+                  : 'No hay estadísticas individuales disponibles para este encuentro.',
+            }),
+          );
+        } else {
+          for (const block of boxBlocks) {
+            const thead = el(
+              'thead',
+              {},
+              el(
+                'tr',
+                {},
+                el('th', { scope: 'col', text: 'Jugador' }),
+                ...block.labels.map((lbl) => el('th', { scope: 'col', text: lbl })),
+              ),
+            );
+            const tbody = el(
+              'tbody',
+              {},
+              ...block.athletes.map((ath) =>
+                el(
+                  'tr',
+                  {},
+                  el(
+                    'th',
+                    { scope: 'row' },
+                    el(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'boxscore-player-btn',
+                        dataset: {
+                          action: 'open-player',
+                          playerId: ath.id,
+                          playerName: ath.name,
+                          sport: block.sport || sport,
+                          leagueSlug: block.leagueSlug || match.leagueSlug,
+                          teamName: block.teamName,
+                        },
+                      },
+                      el('span', { className: 'boxscore-player-name', text: ath.shortName || ath.name }),
+                      ath.position ? el('span', { className: 'boxscore-player-pos', text: ath.position }) : null,
+                    ),
+                  ),
+                  ...block.labels.map((_, idx) => el('td', { text: ath.stats[idx] ?? '–' })),
+                ),
+              ),
+            );
+            panelContent.appendChild(
+              el(
+                'article',
+                { className: 'standings-card boxscore-card' },
+                el(
+                  'header',
+                  { className: 'standings-card-head' },
+                  el(
+                    'span',
+                    { className: 'lineup-team-title' },
+                    createCrest({ logo: block.teamLogo, name: block.teamName }, 22),
+                    el('span', { text: block.teamName }),
+                  ),
+                ),
+                el(
+                  'div',
+                  { className: 'table-wrapper' },
+                  el('table', { className: 'standings-table boxscore-table' }, thead, tbody),
+                ),
+              ),
+            );
+          }
+        }
+      } else {
+        const lineups = Array.isArray(summary.lineups) ? summary.lineups : [];
       const hasAnyPlayers = lineups.some((l) => l.starters.length > 0 || l.subs.length > 0);
 
       if (!hasAnyPlayers) {
@@ -1490,6 +1925,7 @@
 
           panelContent.appendChild(el('div', { className: 'lineups-grid' }, ...cards));
         }
+      }
       }
     } else if (activeTab === 'commentary') {
       const commentary = Array.isArray(summary.commentary) ? summary.commentary : [];
@@ -1720,6 +2156,7 @@
           ariaPressed: isFollowed ? 'true' : 'false',
           dataset: {
             action: 'toggle-follow',
+            sport: resolvedTeam.sport || team.sport || 'soccer',
             teamId: resolvedTeam.id,
             teamName: resolvedTeam.name,
             teamShort: resolvedTeam.shortName || resolvedTeam.name,
@@ -1829,10 +2266,352 @@
     );
   }
 
+  function createCalendarEventsCard(leagueName, seasonName, calendarEvents = []) {
+    const rows = calendarEvents.map((ev) =>
+      el(
+        'li',
+        { className: `calendar-event-row${ev.isUpcoming ? '' : ' is-past'}` },
+        el('span', { className: 'calendar-event-title', text: ev.label }),
+        ev.rangeText ? el('span', { className: 'calendar-event-date', text: ev.rangeText }) : null,
+      ),
+    );
+    return el(
+      'article',
+      { className: 'standings-card' },
+      el(
+        'header',
+        { className: 'standings-card-head' },
+        el('h2', { className: 'league-group-title', text: `Calendario · ${leagueName}` }),
+        seasonName ? el('span', { className: 'league-group-count', text: seasonName }) : null,
+      ),
+      rows.length > 0
+        ? el('ul', { className: 'calendar-event-list' }, ...rows)
+        : el('p', { className: 'sidebar-hint', style: { padding: '0.85rem' }, text: 'Sin eventos próximos publicados.' }),
+    );
+  }
+
   function createStandingsView(standingsData, followedSet, isFavoriteLeague = false) {
     const frag = document.createDocumentFragment();
+    const sport = standingsData?.sport || 'soccer';
+
+    // === Tenis: Ranking oficial ATP / WTA ===
+    if (standingsData?.kind === 'rankings') {
+      const ranks = standingsData.ranks || [];
+      const rows = ranks.map((r) => {
+        const rankClass = r.rank <= 3 ? `leader-rank is-top-${r.rank}` : 'leader-rank';
+        return el(
+          'li',
+          { className: 'leader-row' },
+          el('span', { className: rankClass, text: String(r.rank) }),
+          el(
+            'div',
+            { className: 'leader-main' },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'leader-player-btn',
+                dataset: {
+                  action: 'open-player',
+                  playerId: r.id,
+                  playerName: r.name,
+                  sport: 'tennis',
+                  leagueSlug: standingsData.leagueSlug,
+                  teamName: standingsData.leagueName,
+                },
+              },
+              r.name,
+            ),
+            r.country || r.flagUrl
+              ? el(
+                  'span',
+                  { className: 'player-card-meta' },
+                  r.flagUrl
+                    ? el('img', {
+                        className: 'player-flag-mini',
+                        src: r.flagUrl,
+                        alt: '',
+                        width: 16,
+                        height: 12,
+                        loading: 'lazy',
+                        decoding: 'async',
+                      })
+                    : null,
+                  r.country ? el('span', { text: r.country }) : null,
+                )
+              : null,
+          ),
+          el(
+            'div',
+            { className: 'leader-metrics' },
+            el(
+              'span',
+              { className: 'leader-stat-badge' },
+              el('strong', { className: 'leader-stat-num', text: r.points }),
+              el('span', { className: 'leader-stat-unit', text: 'pts' }),
+            ),
+          ),
+        );
+      });
+
+      frag.appendChild(
+        el(
+          'article',
+          { className: 'standings-card' },
+          el(
+            'header',
+            { className: 'standings-card-head' },
+            el('h2', { className: 'league-group-title', text: standingsData.seasonName || `Ranking ${standingsData.leagueName}` }),
+            el('span', { className: 'league-group-count', text: `Top ${ranks.length}` }),
+          ),
+          el('ol', { className: 'leaders-list' }, ...rows),
+        ),
+      );
+      return frag;
+    }
+
+    // === Fórmula 1: Pilotos + Constructores ===
+    if (standingsData?.kind === 'racing-standings') {
+      const drivers = standingsData.drivers || [];
+      const constructors = standingsData.constructors || [];
+
+      if (drivers.length > 0) {
+        const driverRows = drivers.map((d) => {
+          const rankClass = d.rank <= 3 ? `leader-rank is-top-${d.rank}` : 'leader-rank';
+          const sub = [
+            d.wins && d.wins !== '0' ? `${d.wins} vict.` : '',
+            d.poles && d.poles !== '0' ? `${d.poles} poles` : '',
+          ].filter(Boolean).join(' · ');
+          return el(
+            'li',
+            { className: 'leader-row' },
+            el('span', { className: rankClass, text: String(d.rank) }),
+            el(
+              'div',
+              { className: 'leader-main' },
+              el('button', {
+                type: 'button',
+                className: 'leader-player-btn',
+                text: d.name,
+                dataset: {
+                  action: 'open-player',
+                  playerId: d.id,
+                  playerName: d.name,
+                  sport: 'racing',
+                  leagueSlug: 'f1',
+                  teamName: 'Fórmula 1',
+                },
+              }),
+              d.flagUrl || d.country
+                ? el(
+                    'span',
+                    { className: 'player-card-meta' },
+                    d.flagUrl
+                      ? el('img', {
+                          className: 'player-flag-mini',
+                          src: d.flagUrl,
+                          alt: '',
+                          width: 16,
+                          height: 12,
+                          loading: 'lazy',
+                          decoding: 'async',
+                        })
+                      : null,
+                    d.abbr || d.country ? el('span', { text: d.abbr || d.country }) : null,
+                  )
+                : null,
+            ),
+            el(
+              'div',
+              { className: 'leader-metrics' },
+              el(
+                'span',
+                { className: 'leader-stat-badge' },
+                el('strong', { className: 'leader-stat-num', text: d.points }),
+                el('span', { className: 'leader-stat-unit', text: 'pts' }),
+              ),
+              sub ? el('span', { className: 'leader-stat-sub', text: sub }) : null,
+            ),
+          );
+        });
+
+        frag.appendChild(
+          el(
+            'article',
+            { className: 'standings-card' },
+            el(
+              'header',
+              { className: 'standings-card-head' },
+              el('h2', { className: 'league-group-title', text: 'Campeonato de Pilotos' }),
+              standingsData.seasonName ? el('span', { className: 'league-group-count', text: standingsData.seasonName }) : null,
+            ),
+            el('ol', { className: 'leaders-list' }, ...driverRows),
+          ),
+        );
+      }
+
+      if (constructors.length > 0) {
+        const teamRows = constructors.map((c) => {
+          const rankClass = c.rank <= 3 ? `leader-rank is-top-${c.rank}` : 'leader-rank';
+          return el(
+            'li',
+            { className: 'leader-row' },
+            el('span', { className: rankClass, text: String(c.rank) }),
+            el(
+              'div',
+              { className: 'leader-main' },
+              el(
+                'span',
+                { className: 'f1-constructor-name' },
+                c.color
+                  ? el('span', {
+                      className: 'f1-constructor-swatch',
+                      style: { 'background-color': c.color },
+                      'aria-hidden': 'true',
+                    })
+                  : null,
+                el('span', { text: c.name }),
+              ),
+            ),
+            el(
+              'div',
+              { className: 'leader-metrics' },
+              el(
+                'span',
+                { className: 'leader-stat-badge' },
+                el('strong', { className: 'leader-stat-num', text: c.points }),
+                el('span', { className: 'leader-stat-unit', text: 'pts' }),
+              ),
+              c.wins && c.wins !== '0' ? el('span', { className: 'leader-stat-sub', text: `${c.wins} vict.` }) : null,
+            ),
+          );
+        });
+
+        frag.appendChild(
+          el(
+            'article',
+            { className: 'standings-card' },
+            el(
+              'header',
+              { className: 'standings-card-head' },
+              el('h2', { className: 'league-group-title', text: 'Campeonato de Constructores' }),
+              standingsData.seasonName ? el('span', { className: 'league-group-count', text: standingsData.seasonName }) : null,
+            ),
+            el('ol', { className: 'leaders-list' }, ...teamRows),
+          ),
+        );
+      }
+      return frag;
+    }
+
+    // === Calendario (UFC) ===
+    if (standingsData?.kind === 'calendar') {
+      frag.appendChild(
+        createCalendarEventsCard(standingsData.leagueName, standingsData.seasonName, standingsData.calendarEvents),
+      );
+      return frag;
+    }
+
+    // === Tabla genérica de deportes de equipo (NBA, WNBA, MLB, NFL, NHL) ===
+    if (standingsData?.kind === 'generic-table') {
+      const groups = standingsData.groups || [];
+      groups.forEach((group, groupIdx) => {
+        const capId = `standings-caption-${standingsData.leagueSlug.replaceAll('.', '-')}-${groupIdx}`;
+        const cols = group.columns || [];
+
+        const thead = el(
+          'thead',
+          {},
+          el(
+            'tr',
+            {},
+            el('th', { scope: 'col', text: 'Equipo' }),
+            ...cols.map((c) => el('th', { scope: 'col', text: c.label })),
+          ),
+        );
+
+        const tbody = el(
+          'tbody',
+          {},
+          ...group.rows.map((row) => {
+            const isFollowed = followedSet.has(String(row.team.id));
+            return el(
+              'tr',
+              { className: isFollowed ? 'is-followed-row' : '' },
+              el(
+                'th',
+                { scope: 'row' },
+                el(
+                  'div',
+                  { className: 'standings-club-cell' },
+                  el('span', {
+                    className: 'rank-pill',
+                    text: String(row.rank),
+                    style: row.zoneColor ? { '--zone-color': row.zoneColor } : undefined,
+                  }),
+                  el(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'standings-team-btn',
+                      dataset: {
+                        action: 'open-team',
+                        sport,
+                        teamId: row.team.id,
+                        teamName: row.team.name,
+                        teamShort: row.team.shortName || row.team.name,
+                        teamAbbr: row.team.abbreviation || '',
+                        teamLogo: row.team.logo || '',
+                        leagueSlug: row.team.leagueSlug || standingsData.leagueSlug,
+                        leagueName: row.team.leagueName || standingsData.leagueName,
+                      },
+                    },
+                    createCrest(row.team, 22),
+                    el('span', { className: 'standings-team-name', text: row.team.name }),
+                  ),
+                ),
+              ),
+              ...cols.map((c) =>
+                el('td', {
+                  className: c.highlight ? 'col-pts' : undefined,
+                  text: row.values?.[c.key] ?? '—',
+                }),
+              ),
+            );
+          }),
+        );
+
+        frag.appendChild(
+          el(
+            'article',
+            { className: 'standings-card' },
+            el(
+              'header',
+              { className: 'standings-card-head' },
+              el('h2', { className: 'league-group-title', text: group.name }),
+              standingsData.seasonName
+                ? el('span', { className: 'league-group-count', text: standingsData.seasonName })
+                : null,
+            ),
+            el(
+              'div',
+              { className: 'table-wrapper', tabIndex: 0, role: 'region', ariaLabelledby: capId },
+              el(
+                'table',
+                { className: 'standings-table' },
+                el('caption', { id: capId, className: 'visually-hidden', text: `Posiciones ${group.name}` }),
+                thead,
+                tbody,
+              ),
+            ),
+          ),
+        );
+      });
+      return frag;
+    }
+
     const groups = standingsData?.groups || [];
-    const canStar = Boolean(standingsData?.leagueSlug && App.config.LEAGUE_MAP.has(standingsData.leagueSlug));
+    const canStar = Boolean(sport === 'soccer' && standingsData?.leagueSlug && App.config.LEAGUE_MAP.has(standingsData.leagueSlug));
 
     groups.forEach((group, groupIdx) => {
       const capId = `standings-caption-${standingsData.leagueSlug.replaceAll('.', '-')}-${groupIdx}`;
@@ -1969,12 +2748,21 @@
 
   function createUpcomingRoundsView(roundsData, followedSet, isFavoriteLeague = false) {
     const frag = document.createDocumentFragment();
+    if (roundsData?.kind === 'calendar') {
+      frag.appendChild(
+        createCalendarEventsCard(roundsData.leagueName, roundsData.seasonName, roundsData.calendarEvents),
+      );
+      return frag;
+    }
+
     const rounds = roundsData?.rounds || [];
+    const sportId = roundsData?.sport || 'soccer';
 
     rounds.forEach((round, idx) => {
       frag.appendChild(
         createLeagueGroup(round.title, `${roundsData.leagueName} · ${round.rangeText}`, round.matches, followedSet, {
           showDateLabel: true,
+          sportId,
           leagueSlug: idx === 0 ? roundsData.leagueSlug : '',
           isFavoriteLeague: idx === 0 ? isFavoriteLeague : false,
         }),
@@ -1986,26 +2774,35 @@
 
   function createLeadersView(leadersData, mode, followedSet, isFavoriteLeague = false) {
     const isScorers = mode === 'scorers';
+    const sport = leadersData?.sport || 'soccer';
+    const isSoccer = sport === 'soccer';
     const list = isScorers ? leadersData?.scorers || [] : leadersData?.assists || [];
-    const title = isScorers
-      ? `Máximos goleadores · ${leadersData.leagueName}`
-      : `Máximos asistidores · ${leadersData.leagueName}`;
+    const title = isSoccer
+      ? isScorers
+        ? `Máximos goleadores · ${leadersData.leagueName}`
+        : `Máximos asistidores · ${leadersData.leagueName}`
+      : `${isScorers ? leadersData.primaryLabel || 'Líderes' : leadersData.secondaryLabel || 'Líderes'} · ${leadersData.leagueName}`;
     const mainUnitSingular = isScorers ? 'gol' : 'asist.';
     const mainUnitPlural = isScorers ? 'goles' : 'asist.';
-    const canStar = Boolean(leadersData?.leagueSlug && App.config.LEAGUE_MAP.has(leadersData.leagueSlug));
+    const canStar = Boolean(isSoccer && leadersData?.leagueSlug && App.config.LEAGUE_MAP.has(leadersData.leagueSlug));
 
     const rows = list.map((row) => {
       const isFollowed = row.team?.id && followedSet.has(String(row.team.id));
-      const mainCount = Number(isScorers ? row.goals : row.assists);
-      const mainDisplay = Number.isNaN(mainCount) ? String(row.value || '0') : String(mainCount);
-      const mainUnit = mainCount === 1 ? mainUnitSingular : mainUnitPlural;
-
+      let mainDisplay;
+      let mainUnit;
       const secondaryParts = [];
-      if (row.matches && row.matches !== '—') secondaryParts.push(`${row.matches} PJ`);
-      if (isScorers) {
-        secondaryParts.push(`${row.assists} A`);
+
+      if (isSoccer) {
+        const mainCount = Number(isScorers ? row.goals : row.assists);
+        mainDisplay = Number.isNaN(mainCount) ? String(row.value || '0') : String(mainCount);
+        mainUnit = mainCount === 1 ? mainUnitSingular : mainUnitPlural;
+        if (row.matches && row.matches !== '—') secondaryParts.push(`${row.matches} PJ`);
+        if (isScorers) secondaryParts.push(`${row.assists} A`);
+        else secondaryParts.push(`${row.goals} G`);
       } else {
-        secondaryParts.push(`${row.goals} G`);
+        mainDisplay = String(row.value ?? '0');
+        mainUnit = row.unitLabel || '';
+        if (row.subLabel) secondaryParts.push(row.subLabel);
       }
 
       const rankClass = row.rank <= 3 ? `leader-rank is-top-${row.rank}` : 'leader-rank';
@@ -2025,6 +2822,8 @@
               action: 'open-player',
               playerId: row.id,
               playerName: row.name,
+              sport: row.sport || sport,
+              leagueSlug: row.leagueSlug || leadersData.leagueSlug,
               teamName: row.team?.name || '',
             },
           }),
@@ -2036,6 +2835,7 @@
                   className: 'leader-club-btn',
                   dataset: {
                     action: 'open-team',
+                    sport: row.team.sport || sport,
                     teamId: row.team.id,
                     teamName: row.team.name,
                     teamShort: row.team.shortName || row.team.name,
@@ -2057,12 +2857,12 @@
             'span',
             {
               className: 'leader-stat-badge',
-              ariaLabel: `${mainDisplay} ${mainUnit}`,
+              ariaLabel: `${mainDisplay} ${mainUnit}`.trim(),
             },
             el('strong', { className: 'leader-stat-num', text: mainDisplay }),
-            el('span', { className: 'leader-stat-unit', text: mainUnit }),
+            mainUnit ? el('span', { className: 'leader-stat-unit', text: mainUnit }) : null,
           ),
-          el('span', { className: 'leader-stat-sub', text: secondaryParts.join(' · ') }),
+          secondaryParts.length ? el('span', { className: 'leader-stat-sub', text: secondaryParts.join(' · ') }) : null,
         ),
       );
     });
@@ -2129,6 +2929,8 @@
   }
 
   function createPlayerCard(player) {
+    const sport = player.sport || 'soccer';
+    const sportMeta = App.config.getSportMeta(sport);
     const metaParts = [];
     if (player.position) metaParts.push(player.position);
     if (player.team?.shortName || player.team?.name) metaParts.push(player.team.shortName || player.team.name);
@@ -2146,7 +2948,9 @@
             action: 'open-player',
             playerId: player.id,
             playerName: player.name,
-            teamName: player.team?.name || '',
+            sport,
+            leagueSlug: player.leagueSlug || player.team?.leagueSlug || sportMeta.defaultLeague,
+            teamName: player.team?.name || sportMeta.name,
           },
         },
         createPlayerAvatar(player, 44),
@@ -2173,7 +2977,7 @@
                   decoding: 'async',
                 })
               : null,
-            el('span', { text: metaParts.join(' · ') || 'Fútbol' }),
+            el('span', { text: metaParts.join(' · ') || sportMeta.name }),
           ),
         ),
         el('span', { className: 'player-card-chevron', text: '›', 'aria-hidden': 'true' }),
@@ -2202,6 +3006,8 @@
                 action: 'open-player',
                 playerId: playerSeed.id,
                 playerName: playerSeed.name,
+                sport: playerSeed.sport || 'soccer',
+                leagueSlug: playerSeed.leagueSlug || 'all',
                 teamName: playerSeed.teamName || '',
                 forceRefresh: '1',
               },
@@ -2223,6 +3029,7 @@
             className: 'player-hero-club-btn',
             dataset: {
               action: 'open-team',
+              sport: p.team.sport || p.sport || 'soccer',
               teamId: p.team.id,
               teamName: p.team.name,
               teamShort: p.team.shortName || p.team.name,
@@ -2373,6 +3180,38 @@
       );
     }
 
+    // 4B. Splits de temporada para otros deportes (NBA, MLB, NFL, NHL)
+    if (p.genericSplits?.length > 0) {
+      const splitRows = p.genericSplits.map((sp) =>
+        el(
+          'li',
+          { className: 'player-comp-row' },
+          el('p', { className: 'player-comp-name', text: sp.name }),
+          el(
+            'div',
+            { className: 'player-comp-metrics' },
+            ...(sp.pairs || []).map((pair, idx) =>
+              el(
+                'span',
+                { className: `player-comp-pill${idx < 2 ? ' is-accent' : ''}` },
+                el('strong', { text: pair.val }),
+                el('span', { text: pair.lbl }),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      frag.appendChild(
+        el(
+          'section',
+          { className: 'detail-block' },
+          el('h3', { className: 'detail-heading', text: 'Rendimiento por temporada' }),
+          el('ul', { className: 'player-comp-list' }, ...splitRows),
+        ),
+      );
+    }
+
     // 5. Próximo partido
     if (p.nextGame?.name) {
       const whenParts = [];
@@ -2497,6 +3336,7 @@
       supported = false,
       teamsCount = 0,
       favLeaguesCount = 0,
+      favSportsCount = 1,
     } = cloudInfo;
 
     let syncBodyNodes;
@@ -2536,13 +3376,14 @@
         el(
           'div',
           { className: 'sync-summary-chips' },
+          el('span', { className: 'sync-chip', text: `${favSportsCount} deporte${favSportsCount === 1 ? '' : 's'} favorito${favSportsCount === 1 ? '' : 's'}` }),
           el('span', { className: 'sync-chip', text: `${teamsCount} equipo${teamsCount === 1 ? '' : 's'} seguido${teamsCount === 1 ? '' : 's'}` }),
           el('span', { className: 'sync-chip', text: `${favLeaguesCount} liga${favLeaguesCount === 1 ? '' : 's'} favorita${favLeaguesCount === 1 ? '' : 's'}` }),
         ),
         el('p', {
           className: 'sidebar-hint',
           style: { 'margin-block-end': '0' },
-          text: 'Tus equipos seguidos, ligas favoritas y preferencias se sincronizan automáticamente en cualquier dispositivo donde inicies sesión con esta cuenta.',
+          text: 'Tus deportes favoritos, equipos seguidos, ligas y preferencias se sincronizan automáticamente en cualquier dispositivo donde inicies sesión con esta cuenta.',
         }),
         el(
           'div',
@@ -2606,9 +3447,116 @@
     return frag;
   }
 
-  function createSettingsDialogBody(prefs, notifInfo, favoriteLeagueSet = new Set()) {
+  function createSettingsDialogBody(prefs, notifInfo, favoriteLeagueSet = new Set(), sportsState = {}) {
     const frag = document.createDocumentFragment();
     const enabledSet = new Set(prefs.enabledLeagues);
+
+    // 0. Mis deportes favoritos y visibles en la barra superior
+    const enabledSports = Array.isArray(sportsState.enabledSports)
+      ? sportsState.enabledSports
+      : App.storage.getEnabledSports();
+    const favoriteSportSet = new Set(
+      Array.isArray(sportsState.favoriteSports)
+        ? sportsState.favoriteSports
+        : App.storage.getFavoriteSports(),
+    );
+    const enabledSportsSet = new Set(enabledSports);
+    const orderedSportIds = [
+      ...enabledSports,
+      ...App.config.SPORTS.map((s) => s.id).filter((id) => !enabledSportsSet.has(id)),
+    ];
+
+    const sportRows = orderedSportIds
+      .map((sportId) => {
+        const meta = App.config.SPORT_MAP.get(sportId);
+        if (!meta) return null;
+        const checked = enabledSportsSet.has(sportId);
+        const isFav = favoriteSportSet.has(sportId);
+        const enabledIdx = enabledSports.indexOf(sportId);
+        const inputId = `pref-sport-${sportId}`;
+        const leaguesHint =
+          meta.id === 'soccer'
+            ? `${meta.leagues.length} ligas`
+            : meta.leagues.map((l) => l.shortName).join(', ');
+
+        return el(
+          'li',
+          { className: `league-pref-row${isFav ? ' is-fav-sport-row' : ''}` },
+          el(
+            'label',
+            { className: 'league-pref-label', htmlFor: inputId },
+            el('input', {
+              type: 'checkbox',
+              id: inputId,
+              className: 'pref-checkbox',
+              checked,
+              dataset: { sportToggle: sportId },
+            }),
+            createSportIconSvg(sportId),
+            el(
+              'span',
+              {},
+              el('span', { text: meta.name }),
+              el('span', { className: 'league-pref-region', text: `· ${leaguesHint}` }),
+            ),
+          ),
+          el(
+            'div',
+            { className: 'pref-move-btns' },
+            el(
+              'button',
+              {
+                type: 'button',
+                className: 'star-btn',
+                ariaLabel: isFav ? `Quitar ${meta.name} de deportes favoritos` : `Marcar ${meta.name} como deporte favorito`,
+                ariaPressed: isFav ? 'true' : 'false',
+                dataset: { action: 'toggle-favorite-sport', sportId },
+              },
+              createStarSvg(isFav),
+            ),
+            el('button', {
+              type: 'button',
+              className: 'pref-move-btn',
+              ariaLabel: `Subir ${meta.name}`,
+              disabled: !checked || enabledIdx <= 0,
+              text: '↑',
+              dataset: { action: 'move-sport', sportId, dir: '-1' },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'pref-move-btn',
+              ariaLabel: `Bajar ${meta.name}`,
+              disabled: !checked || enabledIdx < 0 || enabledIdx >= enabledSports.length - 1,
+              text: '↓',
+              dataset: { action: 'move-sport', sportId, dir: '1' },
+            }),
+          ),
+        );
+      })
+      .filter(Boolean);
+
+    frag.appendChild(
+      el(
+        'section',
+        { className: 'settings-section', id: 'settings-sports-section' },
+        el(
+          'div',
+          { className: 'settings-head-row' },
+          el('h3', { className: 'detail-heading', text: 'Mis deportes (favoritos y barra superior)' }),
+          el('button', {
+            type: 'button',
+            className: 'text-link-btn',
+            text: 'Mostrar todos',
+            dataset: { action: 'reset-sports' },
+          }),
+        ),
+        el('p', {
+          className: 'sidebar-hint',
+          text: 'Marca con ★ tus deportes favoritos para fijarlos primero, elige cuáles mostrar en la barra superior y ordénalos a tu gusto.',
+        }),
+        el('ul', { className: 'league-pref-list' }, ...sportRows),
+      ),
+    );
 
     // 1. Alertas de gol y partido
     const alertsCheck = el('input', {
@@ -2757,7 +3705,7 @@
         el(
           'div',
           { className: 'settings-head-row' },
-          el('h3', { className: 'detail-heading', text: 'Mis ligas en portada (orden y visibilidad)' }),
+          el('h3', { className: 'detail-heading', text: 'Ligas de Fútbol en portada (orden y visibilidad)' }),
           el('button', {
             type: 'button',
             className: 'text-link-btn',
@@ -2866,6 +3814,8 @@
   App.dom = {
     el,
     createStarSvg,
+    createSportIconSvg,
+    createSportBarItems,
     createGoogleIconSvg,
     createCrest,
     createSkeletonFeed,
