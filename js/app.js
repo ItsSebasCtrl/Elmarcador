@@ -1927,7 +1927,8 @@
     }
   }
 
-  function refreshAfterProfileImport(summary, customTitle = null) {
+  function refreshAfterProfileImport(summary, customTitle = null, options = {}) {
+    const { silent = false } = options;
     state.followedTeams = App.storage.getFollowedTeams();
     state.favoriteLeagues = App.storage.getFavoriteLeagues();
     state.preferences = App.storage.getPreferences();
@@ -1950,11 +1951,13 @@
       renderSearchView();
     }
 
-    const prefix = customTitle || 'Perfil sincronizado';
-    showToast(
-      `${prefix}: ${summary.teamsCount} equipo(s) y ${summary.favLeaguesCount} liga(s) favorita(s)`,
-      { isGoalAlert: true, duration: 4500 },
-    );
+    if (!silent) {
+      const prefix = customTitle || 'Perfil sincronizado';
+      showToast(
+        `${prefix}: ${summary.teamsCount} equipo(s) y ${summary.favLeaguesCount} liga(s) favorita(s)`,
+        { isGoalAlert: true, duration: 4500 },
+      );
+    }
   }
 
   // Navegación por teclado en pestañas del modal de partido (flechas izquierda/derecha)
@@ -2363,10 +2366,9 @@
         if (ui.accountDialog.open) renderAccountDialog();
       },
       onRemoteChange: (summary) => {
-        refreshAfterProfileImport(
-          summary,
-          summary.initial ? 'Perfil cargado desde tu cuenta Google' : 'Actualizado desde tu otro dispositivo',
-        );
+        refreshAfterProfileImport(summary, 'Actualizado desde tu otro dispositivo', {
+          silent: Boolean(summary.initial),
+        });
         if (ui.accountDialog.open) renderAccountDialog();
       },
       onStatusChange: (nextStatus) => {

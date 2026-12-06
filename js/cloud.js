@@ -143,7 +143,9 @@
     if (!data || data.version !== 1) return false;
 
     const sig = computeDataSignature(data);
-    if (sig === lastAppliedSig && sig === computeDataSignature(buildProfileData())) {
+    const localSig = computeDataSignature(buildProfileData());
+    if (sig === localSig) {
+      lastAppliedSig = localSig;
       return false;
     }
 
