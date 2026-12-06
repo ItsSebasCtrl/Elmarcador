@@ -374,7 +374,7 @@
     const activeLeagues = App.storage.getOrderedEnabledLeagues();
     const isCustom = activeLeagues.length < App.config.LEAGUES.length;
     const chips = [
-      { slug: 'featured', label: isCustom ? `Mis ligas (${activeLeagues.length})` : 'Europa + LatAm' },
+      { slug: 'featured', label: isCustom ? `Mis ligas (${activeLeagues.length})` : 'Europa + Latam' },
       { slug: 'global', label: 'Global (todas)' },
       ...activeLeagues.map((l) => ({ slug: l.slug, label: l.shortName })),
     ];
