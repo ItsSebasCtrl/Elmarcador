@@ -50,68 +50,60 @@
     <div class="masthead-bar">
       <div class="container masthead-meta">
         <div class="masthead-status-row">
-          <a href="#hoy" class="brand-link-compact" id="brand-home-mobile" aria-label="El Marcador, ir a partidos de hoy">
+          <a href="#hoy" class="brand-link-compact" id="brand-home" aria-label="El Marcador, ir a partidos de hoy">
             <span class="brand-mark-compact" aria-hidden="true">
               <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-                <rect width="32" height="32" rx="6" fill="currentColor"/>
+                <rect width="32" height="32" rx="7" fill="currentColor"/>
                 <circle cx="16" cy="16" r="10.2" stroke="var(--bg-surface)" stroke-width="2.2"/>
                 <polygon points="16,9.8 21.8,14 19.6,20.6 12.4,20.6 10.2,14" fill="var(--bg-surface)"/>
               </svg>
             </span>
             <strong class="brand-title-compact">El Marcador</strong>
           </a>
-          <p class="edition-date" id="edition-date"></p>
           <span class="live-summary" id="live-summary" aria-live="polite"></span>
         </div>
+
+        <search class="quick-search" aria-label="Buscar equipos y deportistas">
+          <form id="header-search-form" class="search-form" role="search">
+            <label for="header-search-input" class="visually-hidden">Buscar equipo o deportista</label>
+            <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input
+              type="search"
+              id="header-search-input"
+              class="search-input"
+              placeholder="Buscar equipo o jugador…"
+              autocomplete="off"
+              enterkeyhint="search"
+            >
+          </form>
+        </search>
+
         <div class="masthead-actions">
-          <button type="button" class="icon-btn install-btn" id="install-app-btn" hidden>
-            <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <button type="button" class="icon-btn install-btn desktop-only-action" id="install-app-btn" hidden aria-label="Instalar aplicación">
+            <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
             <span class="btn-label">Instalar</span>
           </button>
-          <button type="button" class="icon-btn auth-btn" id="auth-btn" aria-label="Iniciar sesión con Google para sincronizar tus favoritos">
-            <svg class="google-g-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
-              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
-              <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
-              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
-            </svg>
-            <span class="auth-btn-label">Entrar</span>
-          </button>
-          <button type="button" class="icon-btn" id="settings-btn" aria-label="Personalizar deportes, ligas y alertas">
-            <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="4" y1="21" x2="4" y2="14"/>
-              <line x1="4" y1="10" x2="4" y2="3"/>
-              <line x1="12" y1="21" x2="12" y2="12"/>
-              <line x1="12" y1="8" x2="12" y2="3"/>
-              <line x1="20" y1="21" x2="20" y2="16"/>
-              <line x1="20" y1="12" x2="20" y2="3"/>
-              <line x1="1" y1="14" x2="7" y2="14"/>
-              <line x1="9" y1="8" x2="15" y2="8"/>
-              <line x1="17" y1="16" x2="23" y2="16"/>
-            </svg>
-            <span class="btn-label">Personalizar</span>
-            <span class="alert-dot" id="alerts-active-dot" hidden aria-hidden="true"></span>
-          </button>
           <button type="button" class="icon-btn" id="refresh-btn" aria-label="Actualizar marcadores ahora">
-            <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
               <polyline points="21 3 21 9 15 9"/>
             </svg>
-            <span class="btn-label">Actualizar</span>
           </button>
-          <button type="button" class="icon-btn theme-toggle" id="theme-toggle" aria-label="Cambiar tema de color">
+          <button type="button" class="icon-btn theme-toggle desktop-only-action" id="theme-toggle" aria-label="Cambiar tema de color">
             <span class="theme-option theme-to-dark">
-              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg class="icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
               </svg>
-              <span class="btn-label">Oscuro</span>
             </span>
             <span class="theme-option theme-to-light">
-              <svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg class="icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="5"/>
                 <line x1="12" y1="1" x2="12" y2="3"/>
                 <line x1="12" y1="21" x2="12" y2="23"/>
@@ -122,48 +114,33 @@
                 <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
                 <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
               </svg>
-              <span class="btn-label">Claro</span>
             </span>
+          </button>
+          <button type="button" class="icon-btn" id="settings-btn" aria-label="Personalizar deportes, ligas, tema y alertas">
+            <svg class="icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="4" y1="21" x2="4" y2="14"/>
+              <line x1="4" y1="10" x2="4" y2="3"/>
+              <line x1="12" y1="21" x2="12" y2="12"/>
+              <line x1="12" y1="8" x2="12" y2="3"/>
+              <line x1="20" y1="21" x2="20" y2="16"/>
+              <line x1="20" y1="12" x2="20" y2="3"/>
+              <line x1="1" y1="14" x2="7" y2="14"/>
+              <line x1="9" y1="8" x2="15" y2="8"/>
+              <line x1="17" y1="16" x2="23" y2="16"/>
+            </svg>
+            <span class="alert-dot" id="alerts-active-dot" hidden aria-hidden="true"></span>
+          </button>
+          <button type="button" class="icon-btn auth-btn" id="auth-btn" aria-label="Iniciar sesión con Google para sincronizar tus favoritos">
+            <svg class="google-g-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+              <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
+              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+            </svg>
+            <span class="auth-btn-label">Entrar</span>
           </button>
         </div>
       </div>
-    </div>
-
-    <div class="container masthead-main">
-      <div class="brand">
-        <a href="#hoy" class="brand-link" id="brand-home">
-          <span class="brand-mark" aria-hidden="true">
-            <svg width="36" height="36" viewBox="0 0 32 32" fill="none">
-              <rect width="32" height="32" rx="6" fill="currentColor"/>
-              <circle cx="16" cy="16" r="10.2" stroke="var(--bg-surface)" stroke-width="2.2"/>
-              <polygon points="16,9.8 21.8,14 19.6,20.6 12.4,20.6 10.2,14" fill="var(--bg-surface)"/>
-            </svg>
-          </span>
-          <span class="brand-text">
-            <strong class="brand-title">El Marcador</strong>
-            <span class="brand-subtitle" id="brand-subtitle">Edición diaria multideporte · Fútbol</span>
-          </span>
-        </a>
-      </div>
-
-      <search class="quick-search" aria-label="Buscar equipos y deportistas">
-        <form id="header-search-form" class="search-form" role="search">
-          <label for="header-search-input" class="visually-hidden">Buscar equipo o deportista</label>
-          <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"/>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-          </svg>
-          <input
-            type="search"
-            id="header-search-input"
-            class="search-input"
-            placeholder="Buscar equipo o jugador (Mbappé, Real Madrid…)"
-            autocomplete="off"
-            enterkeyhint="search"
-          >
-          <button type="submit" class="search-submit">Buscar</button>
-        </form>
-      </search>
     </div>
 
     <nav class="sport-bar" aria-label="Selector de deportes">
@@ -236,40 +213,53 @@
     <main id="contenido-principal" class="main-column">
       <!-- Vistas 1 y 2: Partidos del día y Resultados pasados -->
       <section id="view-matches" class="view-section" aria-labelledby="matches-heading">
-        <div class="section-header matches-section-header">
-          <div>
-            <h1 id="matches-heading" class="section-title">Partidos del día</h1>
-            <p id="matches-subtitle" class="section-subtitle">Cargando jornada en hora local…</p>
-          </div>
-          <div class="date-controls" aria-label="Selector de fecha">
-            <button type="button" class="date-step-btn" id="date-prev-btn" aria-label="Día anterior">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <polyline points="15 18 9 12 15 6"/>
+        <h1 id="matches-heading" class="visually-hidden">Partidos del día</h1>
+        <p id="matches-subtitle" class="visually-hidden">Cargando jornada en hora local…</p>
+
+        <div class="date-strip" aria-label="Selector de fecha">
+          <button type="button" class="date-nav-btn" id="date-prev-btn" aria-label="Día anterior">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6"/>
+            </svg>
+          </button>
+
+          <div class="quick-dates" id="quick-dates" role="group" aria-label="Accesos rápidos de fecha"></div>
+
+          <div class="date-strip-end">
+            <label for="match-date-input" class="date-nav-btn date-cal-btn" aria-label="Elegir fecha en el calendario" data-action="open-date-picker">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+                <line x1="16" y1="2" x2="16" y2="6"/>
+                <line x1="8" y1="2" x2="8" y2="6"/>
+                <line x1="3" y1="10" x2="21" y2="10"/>
               </svg>
-            </button>
-            <label for="match-date-input" class="visually-hidden">Elegir fecha</label>
-            <input type="date" id="match-date-input" class="date-input">
-            <button type="button" class="date-step-btn" id="date-next-btn" aria-label="Día siguiente">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            </label>
+            <input type="date" id="match-date-input" class="date-input-hidden" tabindex="-1" aria-label="Elegir fecha">
+            <button type="button" class="date-nav-btn" id="date-next-btn" aria-label="Día siguiente">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="9 18 15 12 9 6"/>
               </svg>
             </button>
           </div>
         </div>
 
-        <div class="quick-dates" id="quick-dates" role="group" aria-label="Accesos rápidos de fecha"></div>
-
-        <div class="filter-bar">
-          <div class="status-pills" id="status-filters" role="group" aria-label="Filtrar por estado">
-            <button type="button" class="pill is-active" data-status="all">Todos</button>
-            <button type="button" class="pill" data-status="live">En vivo</button>
-            <button type="button" class="pill" data-status="following">Mis equipos</button>
-            <button type="button" class="pill" data-status="finished">Finalizados</button>
-            <button type="button" class="pill" data-status="scheduled">Por jugar</button>
+        <div class="compact-toolbar" id="matches-toolbar">
+          <div class="league-select-wrap" id="league-select-wrap">
+            <label for="league-select" class="visually-hidden">Filtrar por competición</label>
+            <select id="league-select" class="league-select"></select>
+            <svg class="select-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
           </div>
 
-          <div class="league-strip-wrap">
-            <div class="league-strip" id="league-filters" role="group" aria-label="Filtrar por competición"></div>
+          <div class="quick-filter-chips" id="status-filters" role="group" aria-label="Filtros rápidos">
+            <button type="button" class="filter-chip" data-status="live">
+              <span class="live-dot-mini" aria-hidden="true"></span>
+              <span>En vivo</span>
+            </button>
+            <button type="button" class="filter-chip" data-status="following">
+              <span>Mis equipos</span>
+            </button>
           </div>
         </div>
 
@@ -279,22 +269,27 @@
 
       <!-- Vista 3: Tablas de posiciones y líderes -->
       <section id="view-standings" class="view-section" aria-labelledby="standings-heading" hidden>
-        <div class="section-header">
+        <div class="section-header section-header-compact">
           <div>
             <h1 id="standings-heading" class="section-title">Posiciones y líderes</h1>
-            <p id="standings-subtitle" class="section-subtitle">Clasificación, máximos goleadores y asistidores por competición.</p>
+            <p id="standings-subtitle" class="section-subtitle">Clasificación y líderes por competición.</p>
           </div>
+        </div>
+
+        <div class="standings-toolbar">
+          <div class="league-select-wrap" id="standings-league-select-wrap">
+            <label for="standings-league-select" class="visually-hidden">Elegir competición</label>
+            <select id="standings-league-select" class="league-select"></select>
+            <svg class="select-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </div>
+
           <div class="lineup-view-toggle" id="standings-mode-toggle" role="group" aria-label="Tipo de clasificación">
             <button type="button" class="lineup-view-btn" data-action="select-standings-mode" data-standings-mode="table" aria-pressed="true">Tabla</button>
             <button type="button" class="lineup-view-btn" data-action="select-standings-mode" data-standings-mode="upcoming" aria-pressed="false">Jornadas</button>
             <button type="button" class="lineup-view-btn" data-action="select-standings-mode" data-standings-mode="scorers" aria-pressed="false">Goleadores</button>
             <button type="button" class="lineup-view-btn" data-action="select-standings-mode" data-standings-mode="assists" aria-pressed="false">Asistencias</button>
-          </div>
-        </div>
-
-        <div class="filter-bar">
-          <div class="league-strip-wrap">
-            <div class="league-strip" id="standings-league-filters" role="group" aria-label="Elegir liga para tabla de posiciones"></div>
           </div>
         </div>
 
@@ -378,7 +373,7 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p><strong>El Marcador</strong> · Horarios mostrados automáticamente en tu zona horaria local (<span id="user-timezone"></span>).</p>
+      <p><strong>El Marcador</strong> · <span id="edition-date"></span> · Hora local (<span id="user-timezone"></span>).</p>
       <p class="footer-meta">Datos deportivos públicos en tiempo real · Tus equipos, ligas y preferencias se guardan localmente en este navegador.</p>
     </div>
   </footer>

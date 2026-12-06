@@ -124,14 +124,56 @@
   }
 
   function computeDataSignature(data) {
+    const validSlugs = new Set(App.config.LEAGUES.map((l) => l.slug));
+    const validSports = App.config.SPORT_MAP;
+    const fallbackLeagues = App.config.LEAGUES.map((l) => l.slug);
+    const fallbackSports = App.config.SPORTS.map((s) => s.id);
+
+    const teams = Array.isArray(data?.teams)
+      ? data.teams
+          .filter((x) => x && x.id && (x.name || x.shortName))
+          .slice(0, 60)
+          .map((x) => `${x.sport && validSports.has(x.sport) ? x.sport : 'soccer'}:${String(x.id)}`)
+      : [];
+
+    const favoriteLeagues = Array.isArray(data?.favoriteLeagues)
+      ? data.favoriteLeagues.filter((s) => validSlugs.has(s)).slice(0, 20)
+      : [];
+
+    const rawEnabledLeagues = Array.isArray(data?.enabledLeagues)
+      ? data.enabledLeagues.filter((s) => validSlugs.has(s)).slice(0, 20)
+      : [];
+    const enabledLeagues = rawEnabledLeagues.length > 0 ? rawEnabledLeagues : fallbackLeagues;
+
+    const savedOrder = Array.isArray(data?.leagueOrder)
+      ? data.leagueOrder.filter((s) => validSlugs.has(s)).slice(0, 20)
+      : [];
+    const leagueOrder =
+      savedOrder.length > 0
+        ? [...savedOrder, ...fallbackLeagues.filter((s) => !savedOrder.includes(s))]
+        : fallbackLeagues;
+
+    const favoriteSports = Array.isArray(data?.favoriteSports)
+      ? data.favoriteSports.filter((s) => validSports.has(s)).slice(0, 12)
+      : ['soccer'];
+
+    const rawEnabledSports = Array.isArray(data?.enabledSports)
+      ? data.enabledSports.filter((s) => validSports.has(s)).slice(0, 12)
+      : [];
+    const enabledSports = rawEnabledSports.length > 0 ? rawEnabledSports : fallbackSports;
+
     return JSON.stringify({
-      t: (data.teams || []).map((x) => `${x.sport || 'soccer'}:${x.id}`),
-      f: data.favoriteLeagues || [],
-      e: data.enabledLeagues || [],
-      o: data.leagueOrder || [],
-      fs: data.favoriteSports || [],
-      es: data.enabledSports || [],
-      a: [Boolean(data.alertsEnabled), Boolean(data.alertSound), data.alertScope || 'following'],
+      t: teams,
+      f: favoriteLeagues,
+      e: enabledLeagues,
+      o: leagueOrder,
+      fs: favoriteSports,
+      es: enabledSports,
+      a: [
+        Boolean(data?.alertsEnabled),
+        data?.alertSound !== undefined ? Boolean(data.alertSound) : true,
+        data?.alertScope === 'all' ? 'all' : 'following',
+      ],
     });
   }
 
@@ -164,9 +206,9 @@
     if (!data || data.version !== 1) return false;
 
     const sig = computeDataSignature(data);
-    const localSig = computeDataSignature(buildProfileData());
-    if (sig === localSig) {
-      lastAppliedSig = localSig;
+    const beforeSig = computeDataSignature(buildProfileData());
+    if (sig === beforeSig) {
+      lastAppliedSig = beforeSig;
       return false;
     }
 
@@ -210,8 +252,9 @@
         preferences: nextPrefs,
       });
 
-      lastAppliedSig = computeDataSignature(buildProfileData());
-      return true;
+      const afterSig = computeDataSignature(buildProfileData());
+      lastAppliedSig = afterSig;
+      return afterSig !== beforeSig;
     } finally {
       isApplyingRemote = false;
     }
@@ -380,13 +423,17 @@
 
       setStatus('synced');
 
+      let isFirstSnapshot = true;
       unsubscribeSnapshot = fsMod.onSnapshot(
         ref,
         (liveSnap) => {
+          const first = isFirstSnapshot;
+          isFirstSnapshot = false;
           if (!liveSnap.exists()) return;
           hasRemoteDoc = true;
           setStatus('synced');
           if (liveSnap.metadata.hasPendingWrites) return;
+          if (first && liveSnap.metadata.fromCache) return;
 
           const data = liveSnap.data();
           const changed = applyCloudDocumentLocally(data);
@@ -394,7 +441,7 @@
             onRemoteChangeCb({
               teamsCount: (data.teams || []).length,
               favLeaguesCount: (data.favoriteLeagues || []).length,
-              initial: false,
+              initial: first,
             });
           }
         },

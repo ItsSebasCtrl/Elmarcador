@@ -1396,62 +1396,823 @@
     return result;
   }
 
+  // =========================================================================
+  // === PROVEEDOR LVBP (Liga Venezolana de Béisbol Profesional — MLB Stats API)
+  // =========================================================================
+  const MLB_STATS_V1 = 'https://statsapi.mlb.com/api/v1';
+  const LVBP_LEAGUE_ID = 135;
+  const LVBP_SPORT_ID = 17;
+
+  const LVBP_TEAMS_META = {
+    '692': { id: '692', name: 'Águilas del Zulia', shortName: 'Águilas', abbr: 'ZUL' },
+    '693': { id: '693', name: 'Cardenales de Lara', shortName: 'Cardenales', abbr: 'LAR' },
+    '694': { id: '694', name: 'Caribes de Anzoátegui', shortName: 'Caribes', abbr: 'CARB' },
+    '695': { id: '695', name: 'Leones del Caracas', shortName: 'Leones', abbr: 'CAR' },
+    '696': { id: '696', name: 'Navegantes del Magallanes', shortName: 'Magallanes', abbr: 'MAG' },
+    '697': { id: '697', name: 'Bravos de Margarita', shortName: 'Bravos', abbr: 'MAR' },
+    '698': { id: '698', name: 'Tiburones de La Guaira', shortName: 'Tiburones', abbr: 'LAG' },
+    '699': { id: '699', name: 'Tigres de Aragua', shortName: 'Tigres', abbr: 'ARA' },
+  };
+
+  function lvbpLogo(teamId) {
+    return `https://www.mlbstatic.com/team-logos/${teamId}.svg`;
+  }
+
+  function lvbpHeadshot(personId) {
+    return `https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:67:current.png/w_213,q_auto:best/v1/people/${personId}/headshot/67/current`;
+  }
+
+  function getLvbpSeasonYear(dateKey) {
+    const key = dateKey || App.config.getTodayKey();
+    const parts = String(key).split('-').map(Number);
+    const year = parts[0] || new Date().getFullYear();
+    const month = parts[1] || new Date().getMonth() + 1;
+    // La temporada LVBP arranca en octubre y termina en enero/febrero del año siguiente
+    return month <= 6 ? year - 1 : year;
+  }
+
+  function resolveLvbpTeam(rawTeam) {
+    const id = String(rawTeam?.id || '');
+    const known = LVBP_TEAMS_META[id];
+    const name = known?.name || rawTeam?.name || 'Equipo LVBP';
+    const shortName = known?.shortName || rawTeam?.teamName || name;
+    const abbr = known?.abbr || rawTeam?.abbreviation || '';
+    return {
+      id,
+      name,
+      shortName,
+      abbreviation: abbr,
+      abbr,
+      logo: id ? lvbpLogo(id) : '',
+      sport: 'baseball',
+      leagueSlug: 'lvbp',
+      leagueName: 'LVBP (Venezuela)',
+    };
+  }
+
+  function translateBaseballPosition(raw) {
+    const map = {
+      Pitcher: 'Lanzador',
+      Catcher: 'Receptor',
+      'First Base': 'Primera base',
+      'Second Base': 'Segunda base',
+      'Third Base': 'Tercera base',
+      Shortstop: 'Campocorto',
+      Outfielder: 'Jardinero',
+      'Left Field': 'Jardinero izquierdo',
+      'Center Field': 'Jardinero central',
+      'Right Field': 'Jardinero derecho',
+      'Designated Hitter': 'Bateador designado',
+      'Two-Way Player': 'Jugador bidireccional',
+    };
+    return map[raw] || raw || 'Pelotero LVBP';
+  }
+
+  function translateLvbpStatus(game) {
+    const st = game?.status || {};
+    const abs = st.abstractGameState || '';
+    const code = st.statusCode || '';
+    const detail = String(st.detailedState || '');
+    const lower = detail.toLowerCase();
+
+    if (lower.includes('postponed')) return { state: 'pre', completed: false, text: 'Aplazado' };
+    if (lower.includes('suspended')) return { state: 'pre', completed: false, text: 'Suspendido' };
+    if (lower.includes('cancelled') || lower.includes('canceled')) return { state: 'pre', completed: false, text: 'Cancelado' };
+
+    if (abs === 'Final' || code === 'F' || code === 'O') {
+      const inn = game?.linescore?.currentInning;
+      return {
+        state: 'post',
+        completed: true,
+        text: inn && inn > 9 ? `Final (${inn})` : 'Final',
+      };
+    }
+
+    // Calentamiento / Pre-juego (codedGameState === 'P' o statusCode === 'PW')
+    if (abs === 'Live' && st.codedGameState !== 'P' && code !== 'PW') {
+      const inn = game?.linescore?.currentInning;
+      const half = String(game?.linescore?.inningHalf || '').toLowerCase();
+      if (inn) {
+        const prefix = half === 'top' ? 'Alta' : half === 'bottom' ? 'Baja' : half === 'middle' ? 'Mitad' : 'Fin';
+        return { state: 'in', completed: false, text: `${prefix} ${inn}ª` };
+      }
+      return { state: 'in', completed: false, text: 'En vivo' };
+    }
+
+    if (st.startTimeTBD) return { state: 'pre', completed: false, text: 'Por confirmar' };
+    return {
+      state: 'pre',
+      completed: false,
+      text: game?.gameDate ? App.config.formatKickoffTime(game.gameDate) : 'Por jugar',
+    };
+  }
+
+  function normalizeLvbpGame(game) {
+    if (!game?.gamePk || !game?.teams?.home?.team || !game?.teams?.away?.team) return null;
+    const { state, completed, text } = translateLvbpStatus(game);
+    const homeTeam = resolveLvbpTeam(game.teams.home.team);
+    const awayTeam = resolveLvbpTeam(game.teams.away.team);
+    const homeScoreNum = game.teams.home.score;
+    const awayScoreNum = game.teams.away.score;
+    const homeScore = state === 'pre' ? '' : String(homeScoreNum ?? 0);
+    const awayScore = state === 'pre' ? '' : String(awayScoreNum ?? 0);
+
+    const buildSide = (t, sideObj, scoreStr, isWin) => ({
+      id: t.id,
+      name: t.name,
+      shortName: t.shortName,
+      abbr: t.abbr,
+      logo: t.logo,
+      score: scoreStr,
+      winner: Boolean(isWin),
+      record:
+        sideObj?.leagueRecord && sideObj.leagueRecord.wins !== undefined
+          ? `${sideObj.leagueRecord.wins}-${sideObj.leagueRecord.losses}`
+          : '',
+    });
+
+    const dateIso = game.gameDate || '';
+    return {
+      id: String(game.gamePk),
+      sport: 'baseball',
+      kind: 'team',
+      dateIso,
+      dateKeyLocal: game.officialDate || App.config.isoToLocalDateKey(dateIso),
+      leagueSlug: 'lvbp',
+      leagueName: 'LVBP (Venezuela)',
+      leagueShortName: 'LVBP',
+      leagueRegion: 'Venezuela',
+      leaguePriority: 1,
+      state,
+      completed,
+      statusText: text,
+      displayClock: '',
+      venue: game.venue?.name || '',
+      city: '',
+      home: buildSide(homeTeam, game.teams.home, homeScore, completed && Number(homeScoreNum) > Number(awayScoreNum)),
+      away: buildSide(awayTeam, game.teams.away, awayScore, completed && Number(awayScoreNum) > Number(homeScoreNum)),
+      details: [],
+    };
+  }
+
+  async function fetchLvbpMatchesForDate(dateKey, options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const cacheKey = `ms:lvbp:sb:${dateKey}`;
+    const isToday = dateKey === App.config.getTodayKey();
+
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return { matches: cached, fromCache: true };
+    }
+
+    const url = `${MLB_STATS_V1}/schedule?sportId=${LVBP_SPORT_ID}&leagueId=${LVBP_LEAGUE_ID}&date=${dateKey}&hydrate=linescore,team,venue`;
+    const data = await fetchJson(url, { signal });
+    const rawGames = (data?.dates || []).flatMap((d) => d.games || []);
+    const stateOrder = { in: 0, pre: 1, post: 2 };
+    const matches = rawGames
+      .map(normalizeLvbpGame)
+      .filter(Boolean)
+      .toSorted((a, b) => {
+        const diff = (stateOrder[a.state] ?? 3) - (stateOrder[b.state] ?? 3);
+        if (diff !== 0) return diff;
+        return new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime();
+      });
+
+    App.storage.cacheSet(cacheKey, matches, isToday ? TTL_LIVE : TTL_STATIC);
+    return { matches, fromCache: false };
+  }
+
+  async function fetchLvbpRecentResults(daysBack = 6, options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const todayKey = App.config.getTodayKey();
+    const startKey = App.config.addDays(todayKey, -daysBack);
+    const cacheKey = `ms:lvbp:recent:${todayKey}`;
+
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return { matches: cached, fromCache: true };
+    }
+
+    const url = `${MLB_STATS_V1}/schedule?sportId=${LVBP_SPORT_ID}&leagueId=${LVBP_LEAGUE_ID}&startDate=${startKey}&endDate=${todayKey}&hydrate=linescore,team,venue`;
+    const data = await fetchJson(url, { signal });
+    const rawGames = (data?.dates || []).flatMap((d) => d.games || []);
+    const matches = rawGames
+      .map(normalizeLvbpGame)
+      .filter((m) => m && (m.completed || m.state === 'post'))
+      .toSorted((a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime());
+
+    App.storage.cacheSet(cacheKey, matches, 5 * 60 * 1000);
+    return { matches, fromCache: false };
+  }
+
+  async function fetchLvbpMatchSummary(gamePk, options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const cacheKey = `ms:lvbp:sum:${gamePk}`;
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return cached;
+    }
+
+    const [boxRes, lsRes, pbpRes] = await Promise.allSettled([
+      fetchJson(`${MLB_STATS_V1}/game/${encodeURIComponent(gamePk)}/boxscore`, { signal }),
+      fetchJson(`${MLB_STATS_V1}/game/${encodeURIComponent(gamePk)}/linescore`, { signal }),
+      fetchJson(`${MLB_STATS_V1}/game/${encodeURIComponent(gamePk)}/playByPlay`, { signal }),
+    ]);
+
+    const box = boxRes.status === 'fulfilled' ? boxRes.value : null;
+    const ls = lsRes.status === 'fulfilled' ? lsRes.value : null;
+    const pbp = pbpRes.status === 'fulfilled' ? pbpRes.value : null;
+
+    const homeTeam = resolveLvbpTeam(box?.teams?.home?.team);
+    const awayTeam = resolveLvbpTeam(box?.teams?.away?.team);
+
+    // Marcador por innings + H / E
+    const innings = Array.isArray(ls?.innings) ? ls.innings : [];
+    const linescores =
+      innings.length > 0
+        ? {
+            headers: [...innings.map((inn) => String(inn.num)), 'H', 'E'],
+            homeName: homeTeam.abbr || homeTeam.shortName,
+            awayName: awayTeam.abbr || awayTeam.shortName,
+            homeValues: [
+              ...innings.map((inn) => (inn.home?.runs !== undefined ? String(inn.home.runs) : '–')),
+              String(ls?.teams?.home?.hits ?? 0),
+              String(ls?.teams?.home?.errors ?? 0),
+            ],
+            awayValues: [
+              ...innings.map((inn) => (inn.away?.runs !== undefined ? String(inn.away.runs) : '–')),
+              String(ls?.teams?.away?.hits ?? 0),
+              String(ls?.teams?.away?.errors ?? 0),
+            ],
+            homeTotal: String(ls?.teams?.home?.runs ?? 0),
+            awayTotal: String(ls?.teams?.away?.runs ?? 0),
+          }
+        : null;
+
+    // Estadísticas comparativas de bateo/pitcheo por equipo
+    const hb = box?.teams?.home?.teamStats?.batting || {};
+    const ab = box?.teams?.away?.teamStats?.batting || {};
+    const statDefs = [
+      { key: 'runs', label: 'Carreras', h: ls?.teams?.home?.runs ?? hb.runs, a: ls?.teams?.away?.runs ?? ab.runs },
+      { key: 'hits', label: 'Hits', h: ls?.teams?.home?.hits ?? hb.hits, a: ls?.teams?.away?.hits ?? ab.hits },
+      { key: 'errors', label: 'Errores', h: ls?.teams?.home?.errors ?? 0, a: ls?.teams?.away?.errors ?? 0 },
+      { key: 'homeRuns', label: 'Jonrones', h: hb.homeRuns, a: ab.homeRuns },
+      { key: 'doubles', label: 'Dobles', h: hb.doubles, a: ab.doubles },
+      { key: 'baseOnBalls', label: 'Boletos (BB)', h: hb.baseOnBalls, a: ab.baseOnBalls },
+      { key: 'strikeOuts', label: 'Ponches (K)', h: hb.strikeOuts, a: ab.strikeOuts },
+      { key: 'leftOnBase', label: 'Dejados en base', h: ls?.teams?.home?.leftOnBase ?? hb.leftOnBase, a: ls?.teams?.away?.leftOnBase ?? ab.leftOnBase },
+    ];
+
+    const stats = statDefs
+      .filter((s) => s.h !== undefined && s.a !== undefined)
+      .map((s) => {
+        const hNum = Number(s.h) || 0;
+        const aNum = Number(s.a) || 0;
+        const tot = Math.abs(hNum) + Math.abs(aNum);
+        return {
+          key: s.key,
+          label: s.label,
+          homeDisplay: String(hNum),
+          awayDisplay: String(aNum),
+          homePct: tot > 0 ? Math.round((Math.abs(hNum) / tot) * 100) : 50,
+          awayPct: tot > 0 ? Math.round((Math.abs(aNum) / tot) * 100) : 50,
+        };
+      });
+
+    // Boxscore de bateadores
+    const buildBattersBlock = (sideKey, resolved) => {
+      const side = box?.teams?.[sideKey];
+      const batterIds = Array.isArray(side?.batters) ? side.batters : [];
+      const playersMap = side?.players || {};
+      const athletes = batterIds
+        .map((pid) => {
+          const p = playersMap[`ID${pid}`];
+          const bt = p?.stats?.batting;
+          if (!p?.person || !bt || (bt.atBats === undefined && bt.plateAppearances === undefined)) return null;
+          return {
+            id: String(p.person.id),
+            name: p.person.fullName || 'Pelotero',
+            shortName: p.person.fullName || 'Pelotero',
+            jersey: p.jerseyNumber || '',
+            position: p.position?.abbreviation || '',
+            starter: Boolean(p.battingOrder && Number(p.battingOrder) % 100 === 0),
+            stats: [
+              String(bt.atBats ?? 0),
+              String(bt.runs ?? 0),
+              String(bt.hits ?? 0),
+              String(bt.rbi ?? 0),
+              String(bt.baseOnBalls ?? 0),
+              String(bt.strikeOuts ?? 0),
+            ],
+          };
+        })
+        .filter(Boolean);
+
+      if (athletes.length === 0) return null;
+      return {
+        teamId: resolved.id,
+        teamName: resolved.name,
+        teamLogo: resolved.logo,
+        sport: 'baseball',
+        leagueSlug: 'lvbp',
+        labels: ['VB', 'C', 'H', 'CI', 'BB', 'K'],
+        athletes,
+      };
+    };
+
+    const boxscorePlayers = [
+      buildBattersBlock('home', homeTeam),
+      buildBattersBlock('away', awayTeam),
+    ].filter(Boolean);
+
+    // Jugadas (play-by-play)
+    const rawPlays = Array.isArray(pbp?.allPlays) ? pbp.allPlays : [];
+    const commentary = rawPlays
+      .slice(-60)
+      .toReversed()
+      .map((pl, idx) => {
+        const text = String(pl?.result?.description || '').trim();
+        if (!text) return null;
+        const inn = pl?.about?.inning;
+        const half = String(pl?.about?.halfInning || '').toLowerCase();
+        const minute = inn ? `${half === 'top' ? 'Alta' : 'Baja'} ${inn}ª` : '—';
+        const isScore = Boolean(pl?.about?.isScoringPlay);
+        return {
+          sequence: idx,
+          minute,
+          text,
+          kind: isScore ? 'goal' : 'info',
+          isKey: isScore,
+        };
+      })
+      .filter(Boolean);
+
+    const summary = {
+      sportKind: 'team-boxscore',
+      venueName: '',
+      venueCity: '',
+      attendance: 0,
+      linescores,
+      events: [],
+      stats,
+      lineups: [],
+      boxscorePlayers,
+      commentary,
+      lastFive: [],
+    };
+
+    App.storage.cacheSet(cacheKey, summary, TTL_LIVE);
+    return summary;
+  }
+
+  async function fetchLvbpStandings(options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const season = getLvbpSeasonYear();
+    const cacheKey = `ms:lvbp:standings:${season}`;
+
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return cached;
+    }
+
+    const url = `${MLB_STATS_V1}/standings?leagueId=${LVBP_LEAGUE_ID}&season=${season}&standingsTypes=regularSeason`;
+    const data = await fetchJson(url, { signal });
+    const records = data?.records?.[0]?.teamRecords || [];
+
+    const sortedRecords = [...records].toSorted(
+      (a, b) => (Number(a.leagueRank) || 99) - (Number(b.leagueRank) || 99),
+    );
+    const leaderW = Number(sortedRecords[0]?.wins || 0);
+    const leaderL = Number(sortedRecords[0]?.losses || 0);
+
+    const columns = [
+      { key: 'wins', label: 'G' },
+      { key: 'losses', label: 'P' },
+      { key: 'pct', label: '%V', highlight: true },
+      { key: 'gb', label: 'JD' },
+      { key: 'rs', label: 'CA' },
+      { key: 'ra', label: 'CE' },
+      { key: 'diff', label: 'DIF' },
+      { key: 'streak', label: 'RACHA' },
+    ];
+
+    const rows = sortedRecords.map((rec, idx) => {
+      const t = resolveLvbpTeam(rec.team);
+      const w = Number(rec.wins || 0);
+      const l = Number(rec.losses || 0);
+      const gbCalc = ((leaderW - w) + (l - leaderL)) / 2;
+      const gbText =
+        rec.gamesBack && rec.gamesBack !== '-'
+          ? String(rec.gamesBack)
+          : gbCalc <= 0
+            ? '—'
+            : gbCalc.toFixed(1).replace(/\.0$/, '');
+      const diffNum = Number(rec.runDifferential ?? (rec.runsScored || 0) - (rec.runsAllowed || 0));
+      const rawStreak = String(rec.streak?.streakCode || '—');
+      const streakEs = rawStreak.replace(/^W/, 'G').replace(/^L/, 'P');
+
+      return {
+        rank: Number(rec.leagueRank) || idx + 1,
+        team: t,
+        values: {
+          wins: String(w),
+          losses: String(l),
+          pct: String(rec.winningPercentage || '.000'),
+          gb: gbText,
+          rs: String(rec.runsScored ?? 0),
+          ra: String(rec.runsAllowed ?? 0),
+          diff: diffNum > 0 ? `+${diffNum}` : String(diffNum),
+          streak: streakEs,
+        },
+        zoneColor: idx < 4 ? '#15803d' : idx === 4 || idx === 5 ? '#b45309' : '',
+      };
+    });
+
+    const result = {
+      kind: 'generic-table',
+      sport: 'baseball',
+      leagueSlug: 'lvbp',
+      leagueName: 'LVBP (Venezuela)',
+      seasonName: `Temporada ${season}-${String(season + 1).slice(-2)}`,
+      groups: rows.length > 0 ? [{ name: 'Tabla General LVBP', columns, rows, zones: [] }] : [],
+    };
+
+    App.storage.cacheSet(cacheKey, result, TTL_STANDINGS);
+    return result;
+  }
+
+  async function fetchLvbpLeaders(options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const season = getLvbpSeasonYear();
+    const cacheKey = `ms:lvbp:leaders:${season}`;
+
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return cached;
+    }
+
+    const url = `${MLB_STATS_V1}/stats/leaders?leaderCategories=homeRuns,runsBattedIn&statGroup=hitting&leagueId=${LVBP_LEAGUE_ID}&sportId=${LVBP_SPORT_ID}&season=${season}&limit=15`;
+    const data = await fetchJson(url, { signal });
+    const cats = Array.isArray(data?.leagueLeaders) ? data.leagueLeaders : [];
+
+    const parseCat = (catName, unitLabel) => {
+      const found = cats.find((c) => c.leaderCategory === catName && c.statGroup === 'hitting') || cats.find((c) => c.leaderCategory === catName);
+      const list = Array.isArray(found?.leaders) ? found.leaders : [];
+      return list.slice(0, 20).map((entry, idx) => {
+        const team = resolveLvbpTeam(entry.team);
+        return {
+          rank: Number(entry.rank) || idx + 1,
+          id: String(entry.person?.id || idx),
+          name: entry.person?.fullName || 'Pelotero',
+          shortName: entry.person?.fullName || 'Pelotero',
+          jersey: '',
+          sport: 'baseball',
+          leagueSlug: 'lvbp',
+          value: String(entry.value ?? '0'),
+          unitLabel,
+          subLabel: '',
+          team,
+        };
+      });
+    };
+
+    const result = {
+      sport: 'baseball',
+      leagueSlug: 'lvbp',
+      leagueName: 'LVBP (Venezuela)',
+      seasonName: `Temporada ${season}-${String(season + 1).slice(-2)}`,
+      primaryLabel: 'Jonrones',
+      secondaryLabel: 'Impulsadas',
+      scorers: parseCat('homeRuns', 'HR'),
+      assists: parseCat('runsBattedIn', 'RBI'),
+    };
+
+    App.storage.cacheSet(cacheKey, result, TTL_LEADERS);
+    return result;
+  }
+
+  async function fetchLvbpUpcomingRounds(options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const todayKey = App.config.getTodayKey();
+    const endKey = App.config.addDays(todayKey, 6);
+    const cacheKey = `ms:lvbp:upcoming:${todayKey}`;
+
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return cached;
+    }
+
+    const url = `${MLB_STATS_V1}/schedule?sportId=${LVBP_SPORT_ID}&leagueId=${LVBP_LEAGUE_ID}&startDate=${todayKey}&endDate=${endKey}&hydrate=linescore,team,venue`;
+    const data = await fetchJson(url, { signal });
+    const rounds = (data?.dates || [])
+      .map((d) => {
+        const matches = (d.games || [])
+          .map(normalizeLvbpGame)
+          .filter((m) => m && (m.state === 'pre' || m.state === 'in'));
+        if (matches.length === 0) return null;
+        const dk = d.date;
+        return {
+          id: `lvbp-${dk}`,
+          title: dk === todayKey ? 'Hoy' : App.config.formatMediumDate(dk),
+          rangeText: App.config.formatShortDate(dk),
+          matches,
+        };
+      })
+      .filter(Boolean);
+
+    const season = getLvbpSeasonYear();
+    const result = {
+      kind: 'rounds',
+      sport: 'baseball',
+      leagueSlug: 'lvbp',
+      leagueName: 'LVBP (Venezuela)',
+      seasonName: `Temporada ${season}-${String(season + 1).slice(-2)}`,
+      rounds,
+    };
+
+    App.storage.cacheSet(cacheKey, result, TTL_STANDINGS);
+    return result;
+  }
+
+  function fetchLvbpTeams() {
+    return Promise.resolve(
+      Object.values(LVBP_TEAMS_META)
+        .map((t) => resolveLvbpTeam(t))
+        .toSorted((a, b) => a.name.localeCompare(b.name, 'es')),
+    );
+  }
+
+  function searchLvbpTeams(query) {
+    const norm = App.config.normalizeText(query);
+    if (!norm) return [];
+    return Object.values(LVBP_TEAMS_META)
+      .map((t) => resolveLvbpTeam(t))
+      .filter((t) => {
+        const hay = App.config.normalizeText(`${t.name} ${t.shortName} ${t.abbr} venezuela lvbp`);
+        return hay.includes(norm);
+      });
+  }
+
+  async function searchLvbpPlayers(query, options = {}) {
+    const { signal } = options;
+    const norm = App.config.normalizeText(query);
+    if (!norm) return [];
+
+    const season = getLvbpSeasonYear();
+    const cacheKey = `ms:lvbp:roster:${season}`;
+    let roster = App.storage.cacheGet(cacheKey);
+
+    if (!roster) {
+      const data = await fetchJson(`${MLB_STATS_V1}/sports/${LVBP_SPORT_ID}/players?season=${season}`, { signal });
+      roster = (data?.people || [])
+        .filter((p) => LVBP_TEAMS_META[String(p.currentTeam?.id || '')])
+        .map((p) => {
+          const team = resolveLvbpTeam(p.currentTeam);
+          return {
+            id: String(p.id),
+            name: p.fullName || 'Pelotero',
+            shortName: p.boxscoreName || p.fullName || 'Pelotero',
+            jersey: p.primaryNumber || '',
+            position: translateBaseballPosition(p.primaryPosition?.name),
+            country: p.birthCountry || '',
+            flagUrl: '',
+            headshot: lvbpHeadshot(p.id),
+            isActive: p.active !== false,
+            sport: 'baseball',
+            leagueSlug: 'lvbp',
+            leagueName: 'LVBP (Venezuela)',
+            team,
+          };
+        });
+      App.storage.cacheSet(cacheKey, roster, 12 * 60 * 60 * 1000);
+    }
+
+    return roster
+      .filter((p) => App.config.normalizeText(`${p.name} ${p.team?.name || ''}`).includes(norm))
+      .slice(0, 15);
+  }
+
+  async function fetchLvbpPlayerProfile(personId, options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const idStr = String(personId || '').trim();
+    const season = getLvbpSeasonYear();
+    const cacheKey = `ms:lvbp:player:${season}:${idStr}`;
+
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return cached;
+    }
+
+    const url = `${MLB_STATS_V1}/people/${encodeURIComponent(idStr)}?hydrate=stats(group=[hitting,pitching],type=[season],season=${season},sportId=${LVBP_SPORT_ID}),currentTeam`;
+    const data = await fetchJson(url, { signal });
+    const p = data?.people?.[0];
+    if (!p) throw new Error('No se encontró información de este pelotero.');
+
+    const isPitcher = p.primaryPosition?.abbreviation === 'P' || p.primaryPosition?.name === 'Pitcher';
+
+    const hitGroup = (p.stats || []).find((s) => s.group?.displayName === 'hitting');
+    const pitGroup = (p.stats || []).find((s) => s.group?.displayName === 'pitching');
+    const activeGroup = isPitcher && pitGroup?.splits?.length ? pitGroup : hitGroup?.splits?.length ? hitGroup : pitGroup;
+    const lvbpSplit =
+      (activeGroup?.splits || []).find((sp) => sp.league?.id === LVBP_LEAGUE_ID) ||
+      activeGroup?.splits?.[0];
+    const st = lvbpSplit?.stat || null;
+    const lvbpTeamRaw = LVBP_TEAMS_META[String(lvbpSplit?.team?.id || '')]
+      ? lvbpSplit.team
+      : LVBP_TEAMS_META[String(p.currentTeam?.id || '')]
+        ? p.currentTeam
+        : null;
+    const team = lvbpTeamRaw ? resolveLvbpTeam(lvbpTeamRaw) : null;
+
+    const seasonStats = [];
+    if (st) {
+      if (activeGroup?.group?.displayName === 'pitching') {
+        if (st.era !== undefined) seasonStats.push({ key: 'era', label: 'ERA', value: String(st.era) });
+        if (st.wins !== undefined) seasonStats.push({ key: 'wl', label: 'G-P', value: `${st.wins}-${st.losses ?? 0}` });
+        if (st.inningsPitched !== undefined) seasonStats.push({ key: 'ip', label: 'IP', value: String(st.inningsPitched) });
+        if (st.strikeOuts !== undefined) seasonStats.push({ key: 'so', label: 'Ponches', value: String(st.strikeOuts) });
+        if (st.whip !== undefined) seasonStats.push({ key: 'whip', label: 'WHIP', value: String(st.whip) });
+      } else {
+        if (st.avg !== undefined) seasonStats.push({ key: 'avg', label: 'AVG', value: String(st.avg) });
+        if (st.homeRuns !== undefined) seasonStats.push({ key: 'hr', label: 'Jonrones', value: String(st.homeRuns) });
+        if (st.rbi !== undefined) seasonStats.push({ key: 'rbi', label: 'Impulsadas', value: String(st.rbi) });
+        if (st.hits !== undefined) seasonStats.push({ key: 'hits', label: 'Hits', value: String(st.hits) });
+        if (st.ops !== undefined) seasonStats.push({ key: 'ops', label: 'OPS', value: String(st.ops) });
+      }
+    }
+
+    const profile = {
+      id: String(p.id),
+      sport: 'baseball',
+      leagueSlug: 'lvbp',
+      name: p.fullName || 'Pelotero',
+      fullName: p.fullName || 'Pelotero',
+      jersey: p.primaryNumber || '',
+      age: p.currentAge ? Number(p.currentAge) : null,
+      dob: p.birthDate || '',
+      height: p.height || '',
+      weight: p.weight ? `${p.weight} lb` : '',
+      citizenship: p.birthCountry || '',
+      flagUrl: '',
+      position: translateBaseballPosition(p.primaryPosition?.name),
+      isGoalkeeper: false,
+      headshot: lvbpHeadshot(p.id),
+      active: p.active !== false,
+      team,
+      seasonSummary: {
+        title: `Temporada LVBP ${season}-${String(season + 1).slice(-2)}`,
+        stats: seasonStats,
+      },
+      competitions: [],
+      genericSplits: [],
+      nextGame: null,
+      teamHistory: [],
+    };
+
+    App.storage.cacheSet(cacheKey, profile, TTL_PLAYER);
+    return profile;
+  }
+
+  async function fetchLvbpTeamSchedule(teamId, options = {}) {
+    const { forceRefresh = false, signal } = options;
+    const idStr = String(teamId);
+    const season = getLvbpSeasonYear();
+    const cacheKey = `ms:lvbp:sched:${season}:${idStr}`;
+
+    if (!forceRefresh) {
+      const cached = App.storage.cacheGet(cacheKey);
+      if (cached) return cached;
+    }
+
+    const url = `${MLB_STATS_V1}/schedule?sportId=${LVBP_SPORT_ID}&leagueId=${LVBP_LEAGUE_ID}&teamId=${encodeURIComponent(idStr)}&season=${season}&hydrate=linescore,team,venue`;
+    const data = await fetchJson(url, { signal });
+    const events = (data?.dates || [])
+      .flatMap((d) => d.games || [])
+      .map(normalizeLvbpGame)
+      .filter(Boolean);
+
+    const pastMatches = events
+      .filter((m) => m.completed || m.state === 'post')
+      .toSorted((a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime());
+    const liveMatches = events.filter((m) => m.state === 'in');
+    const upcomingMatches = events
+      .filter((m) => m.state === 'pre' && !m.completed)
+      .toSorted((a, b) => new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime());
+
+    const recentForm = pastMatches.slice(0, 5).map((m) => {
+      const isHome = m.home.id === idStr;
+      const myScore = Number(isHome ? m.home.score : m.away.score);
+      const oppScore = Number(isHome ? m.away.score : m.home.score);
+      if (Number.isNaN(myScore) || Number.isNaN(oppScore)) return 'E';
+      return myScore > oppScore ? 'V' : myScore < oppScore ? 'D' : 'E';
+    });
+
+    const latestRec = pastMatches[0]
+      ? pastMatches[0].home.id === idStr
+        ? pastMatches[0].home.record
+        : pastMatches[0].away.record
+      : '';
+
+    const team = {
+      ...resolveLvbpTeam({ id: idStr }),
+      recordSummary: latestRec,
+      standingSummary: `LVBP ${season}-${String(season + 1).slice(-2)}`,
+    };
+
+    const result = { team, pastMatches, liveMatches, upcomingMatches, recentForm };
+    App.storage.cacheSet(cacheKey, result, 10 * 60 * 1000);
+    return result;
+  }
+
+  function isLvbpLeague(sportId, leagueSlug) {
+    if (sportId !== 'baseball') return false;
+    const resolved = leagueSlug || App.config.getSportMeta('baseball').defaultLeague;
+    return resolved === 'lvbp';
+  }
+
   // === Envolver App.api unificadamente despachando por sportId (default 'soccer') ===
   App.api = {
     ...soccerApi,
     fetchMatchesForDate(dateKey, options = {}) {
       const sportId = options.sportId || 'soccer';
       if (sportId === 'soccer') return soccerApi.fetchMatchesForDate(dateKey, options);
+      if (isLvbpLeague(sportId, options.leagueSlug)) return fetchLvbpMatchesForDate(dateKey, options);
       return fetchMultiMatchesForDate(sportId, dateKey, options);
     },
     fetchRecentResults(daysBack, options = {}) {
       const sportId = options.sportId || 'soccer';
       if (sportId === 'soccer') return soccerApi.fetchRecentResults(daysBack, options);
+      if (isLvbpLeague(sportId, options.leagueSlug)) return fetchLvbpRecentResults(daysBack, options);
       return fetchMultiRecentResults(sportId, daysBack, options);
     },
     fetchMatchSummary(leagueSlug, matchId, options = {}) {
       const sportId = options.sportId || 'soccer';
       if (sportId === 'soccer') return soccerApi.fetchMatchSummary(leagueSlug, matchId, options);
+      if (isLvbpLeague(sportId, leagueSlug)) return fetchLvbpMatchSummary(matchId, options);
       return fetchMultiMatchSummary(sportId, leagueSlug, matchId, options);
     },
     fetchLeagueStandings(leagueSlug, options = {}) {
       const sportId = options.sportId || 'soccer';
       if (sportId === 'soccer') return soccerApi.fetchLeagueStandings(leagueSlug, options);
+      if (isLvbpLeague(sportId, leagueSlug)) return fetchLvbpStandings(options);
       return fetchMultiStandings(sportId, leagueSlug, options);
     },
     fetchLeagueLeaders(leagueSlug, options = {}) {
       const sportId = options.sportId || 'soccer';
       if (sportId === 'soccer') return soccerApi.fetchLeagueLeaders(leagueSlug, options);
+      if (isLvbpLeague(sportId, leagueSlug)) return fetchLvbpLeaders(options);
       return fetchMultiLeaders(sportId, leagueSlug, options);
     },
     fetchLeagueUpcomingRounds(leagueSlug, options = {}) {
       const sportId = options.sportId || 'soccer';
       if (sportId === 'soccer') return soccerApi.fetchLeagueUpcomingRounds(leagueSlug, options);
+      if (isLvbpLeague(sportId, leagueSlug)) return fetchLvbpUpcomingRounds(options);
       return fetchMultiUpcomingRounds(sportId, leagueSlug, options);
     },
     fetchLeagueTeams(leagueSlug, options = {}) {
       const sportId = options.sportId || 'soccer';
       if (sportId === 'soccer') return soccerApi.fetchLeagueTeams(leagueSlug, options);
+      if (isLvbpLeague(sportId, leagueSlug)) return fetchLvbpTeams();
       return fetchMultiLeagueTeams(sportId, leagueSlug, options);
     },
-    searchTeamsGlobal(query, options = {}) {
+    async searchTeamsGlobal(query, options = {}) {
       const sportId = options.sportId || 'soccer';
       if (sportId === 'soccer') return soccerApi.searchTeamsGlobal(query, options);
+      if (sportId === 'baseball') {
+        const lvbp = searchLvbpTeams(query);
+        const mlb = await searchMultiTeams(sportId, query, options).catch(() => []);
+        return [...lvbp, ...mlb];
+      }
       return searchMultiTeams(sportId, query, options);
     },
-    searchPlayersGlobal(query, options = {}) {
+    async searchPlayersGlobal(query, options = {}) {
       const sportId = options.sportId || 'soccer';
       if (sportId === 'soccer') return soccerApi.searchPlayersGlobal(query, options);
+      if (sportId === 'baseball') {
+        const [lvbpRes, mlbRes] = await Promise.allSettled([
+          searchLvbpPlayers(query, options),
+          searchMultiPlayers(sportId, query, options),
+        ]);
+        const lvbp = lvbpRes.status === 'fulfilled' ? lvbpRes.value : [];
+        const mlb = mlbRes.status === 'fulfilled' ? mlbRes.value : [];
+        return [...lvbp, ...mlb];
+      }
       return searchMultiPlayers(sportId, query, options);
     },
     fetchPlayerProfile(playerId, options = {}) {
       const sportId = options.sportId || 'soccer';
       if (sportId === 'soccer') return soccerApi.fetchPlayerProfile(playerId, options);
+      if (sportId === 'baseball' && options.leagueSlug === 'lvbp') {
+        return fetchLvbpPlayerProfile(playerId, options);
+      }
       return fetchMultiPlayerProfile(sportId, playerId, options);
     },
     fetchTeamSchedule(teamId, leagueSlug = 'all', options = {}) {
       const sportId = options.sportId || 'soccer';
       if (sportId === 'soccer') return soccerApi.fetchTeamSchedule(teamId, leagueSlug, options);
+      if (sportId === 'baseball' && (leagueSlug === 'lvbp' || Boolean(LVBP_TEAMS_META[String(teamId)]))) {
+        return fetchLvbpTeamSchedule(teamId, options);
+      }
       return fetchMultiTeamSchedule(sportId, teamId, leagueSlug, options);
     },
   };

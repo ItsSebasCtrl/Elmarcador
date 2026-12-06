@@ -139,7 +139,6 @@
         },
         createSportIconSvg(sport.id),
         el('span', { text: sport.shortName }),
-        isFav ? el('span', { className: 'sport-pill-star', text: '★', 'aria-hidden': 'true' }) : null,
       );
     });
 
@@ -152,7 +151,6 @@
         dataset: { action: 'open-settings-sports' },
       },
       el('span', { className: 'sport-manage-plus', text: '+', 'aria-hidden': 'true' }),
-      el('span', { text: 'Deportes' }),
     );
 
     return [...pills, manageBtn];
@@ -3450,8 +3448,55 @@
   function createSettingsDialogBody(prefs, notifInfo, favoriteLeagueSet = new Set(), sportsState = {}) {
     const frag = document.createDocumentFragment();
     const enabledSet = new Set(prefs.enabledLeagues);
+    const currentTheme = sportsState.theme === 'dark' ? 'dark' : 'light';
 
-    // 0. Mis deportes favoritos y visibles en la barra superior
+    // 0A. Apariencia rápida (claro/oscuro) e instalación móvil
+    const appearanceActions = [
+      el(
+        'div',
+        { className: 'lineup-view-toggle', role: 'group', ariaLabel: 'Tema visual' },
+        el('button', {
+          type: 'button',
+          className: 'lineup-view-btn',
+          ariaPressed: currentTheme === 'light' ? 'true' : 'false',
+          text: 'Claro',
+          dataset: { action: 'set-theme', themeVal: 'light' },
+        }),
+        el('button', {
+          type: 'button',
+          className: 'lineup-view-btn',
+          ariaPressed: currentTheme === 'dark' ? 'true' : 'false',
+          text: 'Oscuro',
+          dataset: { action: 'set-theme', themeVal: 'dark' },
+        }),
+      ),
+    ];
+
+    if (sportsState.canInstall) {
+      appearanceActions.push(
+        el('button', {
+          type: 'button',
+          className: 'btn-secondary settings-install-btn',
+          text: 'Instalar como app',
+          dataset: { action: 'open-install-modal' },
+        }),
+      );
+    }
+
+    frag.appendChild(
+      el(
+        'section',
+        { className: 'settings-section' },
+        el(
+          'div',
+          { className: 'settings-head-row' },
+          el('h3', { className: 'detail-heading', text: 'Apariencia' }),
+          el('div', { className: 'settings-inline-actions' }, ...appearanceActions),
+        ),
+      ),
+    );
+
+    // 0B. Mis deportes favoritos y visibles en la barra superior
     const enabledSports = Array.isArray(sportsState.enabledSports)
       ? sportsState.enabledSports
       : App.storage.getEnabledSports();
@@ -3542,17 +3587,29 @@
         el(
           'div',
           { className: 'settings-head-row' },
-          el('h3', { className: 'detail-heading', text: 'Mis deportes (favoritos y barra superior)' }),
-          el('button', {
-            type: 'button',
-            className: 'text-link-btn',
-            text: 'Mostrar todos',
-            dataset: { action: 'reset-sports' },
-          }),
+          el('h3', { className: 'detail-heading', text: 'Mis deportes' }),
+          el(
+            'div',
+            { className: 'settings-inline-actions' },
+            favoriteSportSet.size > 0
+              ? el('button', {
+                  type: 'button',
+                  className: 'text-link-btn',
+                  text: 'Solo favoritos',
+                  dataset: { action: 'only-favorite-sports' },
+                })
+              : null,
+            el('button', {
+              type: 'button',
+              className: 'text-link-btn',
+              text: 'Todos',
+              dataset: { action: 'reset-sports' },
+            }),
+          ),
         ),
         el('p', {
           className: 'sidebar-hint',
-          text: 'Marca con ★ tus deportes favoritos para fijarlos primero, elige cuáles mostrar en la barra superior y ordénalos a tu gusto.',
+          text: 'Marca con ★ tus favoritos y desmarca los deportes que no sigues para mantener la barra limpia.',
         }),
         el('ul', { className: 'league-pref-list' }, ...sportRows),
       ),
