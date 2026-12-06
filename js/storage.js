@@ -5,6 +5,7 @@
 
   const KEYS = {
     FOLLOWED: 'elmarcador:followed-teams',
+    FAVORITE_LEAGUES: 'elmarcador:favorite-leagues',
     THEME: 'elmarcador:color-scheme',
     PREFS: 'elmarcador:preferences',
     CACHE_PREFIX: 'elmarcador:cache:v1:',
@@ -81,6 +82,43 @@
     const next = [...current, entry];
     saveFollowedTeams(next);
     return { followed: true, teams: next };
+  }
+
+  function getFavoriteLeagues() {
+    const raw = safeGetItem(KEYS.FAVORITE_LEAGUES);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const valid = new Set(App.config.LEAGUES.map((l) => l.slug));
+      return parsed.filter((slug) => valid.has(slug));
+    } catch {
+      return [];
+    }
+  }
+
+  function saveFavoriteLeagues(slugs) {
+    safeSetItem(KEYS.FAVORITE_LEAGUES, JSON.stringify(slugs));
+  }
+
+  function isLeagueFavorite(slug) {
+    return getFavoriteLeagues().includes(slug);
+  }
+
+  function toggleFavoriteLeague(slug) {
+    if (!App.config.LEAGUE_MAP.has(slug)) {
+      return { favorite: false, leagues: getFavoriteLeagues() };
+    }
+    const current = getFavoriteLeagues();
+    const idx = current.indexOf(slug);
+    if (idx >= 0) {
+      const next = current.toSpliced(idx, 1);
+      saveFavoriteLeagues(next);
+      return { favorite: false, leagues: next };
+    }
+    const next = [...current, slug];
+    saveFavoriteLeagues(next);
+    return { favorite: true, leagues: next };
   }
 
   function cacheGet(key) {
@@ -212,6 +250,9 @@
     getFollowedTeams,
     isTeamFollowed,
     toggleFollowTeam,
+    getFavoriteLeagues,
+    isLeagueFavorite,
+    toggleFavoriteLeague,
     cacheGet,
     cacheSet,
     clearApiCache,

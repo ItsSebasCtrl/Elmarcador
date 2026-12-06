@@ -235,20 +235,34 @@
 
   function applyUserLeaguePriority(matches) {
     const order = App.storage.getPreferences().leagueOrder;
+    const favSet = new Set(App.storage.getFavoriteLeagues());
     const rankMap = new Map(order.map((slug, idx) => [slug, idx + 1]));
-    return matches.map((m) => ({
-      ...m,
-      leaguePriority: rankMap.get(m.leagueSlug) ?? m.leaguePriority ?? 50,
-    }));
+    return matches.map((m) => {
+      const baseRank = rankMap.get(m.leagueSlug) ?? m.leaguePriority ?? 50;
+      const favBoost = favSet.has(m.leagueSlug) ? -100 : 0;
+      return {
+        ...m,
+        leaguePriority: baseRank + favBoost,
+      };
+    });
   }
 
   async function fetchMatchesForDate(dateKey, options = {}) {
     const { leagueSlug = 'featured', forceRefresh = false, signal } = options;
     const activeSlugs = getActiveFeaturedSlugs();
-    const slugSig = leagueSlug === 'featured' ? activeSlugs.join(',') : leagueSlug;
+    const favSlugs = App.storage.getFavoriteLeagues();
+    const targetSlugs = leagueSlug === 'favorites' ? favSlugs : activeSlugs;
+    const slugSig =
+      leagueSlug === 'featured' || leagueSlug === 'favorites'
+        ? `${leagueSlug}:${targetSlugs.join(',')}`
+        : leagueSlug;
     const cacheKey = `scoreboard:${slugSig}:${dateKey}`;
     const isToday = dateKey === App.config.getTodayKey();
     const ttl = isToday ? TTL_LIVE_MS : TTL_STATIC_DAY_MS;
+
+    if (leagueSlug === 'favorites' && targetSlugs.length === 0) {
+      return { matches: [], fromCache: false };
+    }
 
     if (!forceRefresh) {
       const cached = App.storage.cacheGet(cacheKey);
@@ -264,16 +278,15 @@
       return { matches: sorted, fromCache: false };
     }
 
-    if (leagueSlug !== 'featured') {
+    if (leagueSlug !== 'featured' && leagueSlug !== 'favorites') {
       const matches = await fetchSingleLeagueScoreboard(leagueSlug, datesParam, signal);
       const sorted = dedupeAndSortMatches(applyUserLeaguePriority(matches));
       App.storage.cacheSet(cacheKey, sorted, ttl);
       return { matches: sorted, fromCache: false };
     }
 
-    // Solo las ligas activas del usuario en paralelo
     const settled = await Promise.allSettled(
-      activeSlugs.map((slug) => fetchSingleLeagueScoreboard(slug, datesParam, signal)),
+      targetSlugs.map((slug) => fetchSingleLeagueScoreboard(slug, datesParam, signal)),
     );
 
     const fulfilled = settled.filter((r) => r.status === 'fulfilled');
@@ -285,15 +298,24 @@
     const allMatches = applyUserLeaguePriority(fulfilled.flatMap((r) => r.value));
     const sorted = dedupeAndSortMatches(allMatches);
     App.storage.cacheSet(cacheKey, sorted, ttl);
-    return { matches: sorted, fromCache: false, partialFailure: fulfilled.length < activeSlugs.length };
+    return { matches: sorted, fromCache: false, partialFailure: fulfilled.length < targetSlugs.length };
   }
 
   async function fetchRecentResults(daysBack = 7, options = {}) {
     const { leagueSlug = 'featured', forceRefresh = false, signal } = options;
     const todayKey = App.config.getTodayKey();
     const activeSlugs = getActiveFeaturedSlugs();
-    const slugSig = leagueSlug === 'featured' ? activeSlugs.join(',') : leagueSlug;
+    const favSlugs = App.storage.getFavoriteLeagues();
+    const targetSlugs = leagueSlug === 'favorites' ? favSlugs : activeSlugs;
+    const slugSig =
+      leagueSlug === 'featured' || leagueSlug === 'favorites'
+        ? `${leagueSlug}:${targetSlugs.join(',')}`
+        : leagueSlug;
     const cacheKey = `recent:${slugSig}:${todayKey}:${daysBack}`;
+
+    if (leagueSlug === 'favorites' && targetSlugs.length === 0) {
+      return { matches: [], fromCache: false };
+    }
 
     if (!forceRefresh) {
       const cached = App.storage.cacheGet(cacheKey);
@@ -307,14 +329,14 @@
     }
 
     let tasks;
-    if (leagueSlug === 'global' || leagueSlug === 'featured') {
+    if (leagueSlug === 'global' || leagueSlug === 'featured' || leagueSlug === 'favorites') {
       tasks = dateKeys.map((dk) =>
         fetchSingleLeagueScoreboard('all', App.config.dateKeyToEspn(dk), signal),
       );
-      if (leagueSlug === 'featured') {
+      if (leagueSlug === 'featured' || leagueSlug === 'favorites') {
         const recentFeaturedDays = [App.config.addDays(todayKey, -1), App.config.addDays(todayKey, -2)];
         const latamSlugs = ['arg.1', 'bra.1', 'mex.1', 'chi.1', 'col.1', 'conmebol.libertadores', 'conmebol.sudamericana'].filter((s) =>
-          activeSlugs.includes(s),
+          targetSlugs.includes(s),
         );
         for (const dk of recentFeaturedDays) {
           for (const slug of latamSlugs) {
@@ -334,13 +356,13 @@
       throw new Error('No se pudieron cargar los resultados recientes.');
     }
 
-    const featuredSet = new Set(activeSlugs);
+    const featuredSet = new Set(targetSlugs);
     const completedOnly = applyUserLeaguePriority(
       fulfilled
         .flatMap((r) => r.value)
         .filter((m) => {
           if (!(m.state === 'post' || m.completed)) return false;
-          if (leagueSlug === 'featured') {
+          if (leagueSlug === 'featured' || leagueSlug === 'favorites') {
             return featuredSet.has(m.leagueSlug);
           }
           return true;
@@ -499,6 +521,7 @@
             name: p.athlete?.displayName || p.athlete?.shortName || 'Jugador',
             shortName: p.athlete?.shortName || p.athlete?.displayName || 'Jugador',
             position: App.config.translatePosition(p.position?.abbreviation),
+            rawPosition: String(p.position?.abbreviation || '').toUpperCase(),
             starter: Boolean(p.starter),
             formationPlace: Number(p.formationPlace) || 99,
             subbedIn: Boolean(p.subbedIn),
@@ -516,11 +539,15 @@
           .toSorted((a, b) => a.formationPlace - b.formationPlace);
         const subs = mapped.filter((p) => !p.starter);
 
+        const rawColor = rosterBlock.uniform?.color || rosterBlock.team?.color || '';
+        const teamColor = /^[0-9a-fA-F]{6}$/.test(rawColor) ? `#${rawColor}` : '';
+
         return {
           side: rosterBlock.homeAway === 'away' ? 'away' : 'home',
           teamId: String(rosterBlock.team?.id || ''),
           teamName: rosterBlock.team?.displayName || rosterBlock.team?.name || 'Equipo',
           teamLogo: extractLogo(rosterBlock.team),
+          teamColor,
           formation: rosterBlock.formation || '',
           starters,
           subs,

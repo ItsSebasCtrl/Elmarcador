@@ -265,18 +265,41 @@
     );
   }
 
+  function createLeagueStarButton(leagueSlug, leagueName, isFavorite) {
+    const label = isFavorite
+      ? `Quitar ${leagueName} de ligas favoritas`
+      : `Marcar ${leagueName} como liga favorita`;
+    return el(
+      'button',
+      {
+        type: 'button',
+        className: 'star-btn',
+        ariaLabel: label,
+        ariaPressed: isFavorite ? 'true' : 'false',
+        dataset: {
+          action: 'toggle-favorite-league',
+          leagueSlug,
+          leagueName,
+        },
+      },
+      createStarSvg(isFavorite),
+    );
+  }
+
   function createLeagueGroup(leagueName, region, matches, followedSet, options = {}) {
+    const { showDateLabel = false, leagueSlug = '', isFavoriteLeague = false } = options;
     const list = el(
       'ul',
       { className: 'match-list' },
-      ...matches.map((m) => createMatchRow(m, followedSet, options)),
+      ...matches.map((m) => createMatchRow(m, followedSet, { showDateLabel })),
     );
 
     const countText = matches.length === 1 ? '1 partido' : `${matches.length} partidos`;
+    const canStarLeague = Boolean(leagueSlug && App.config.LEAGUE_MAP.has(leagueSlug));
 
     return el(
       'article',
-      { className: 'league-group' },
+      { className: `league-group${isFavoriteLeague ? ' is-favorite-league' : ''}` },
       el(
         'header',
         { className: 'league-group-header' },
@@ -290,7 +313,12 @@
             region ? el('span', { className: 'league-group-region', text: region }) : null,
           ),
         ),
-        el('span', { className: 'league-group-count', text: countText }),
+        el(
+          'div',
+          { className: 'league-group-actions' },
+          el('span', { className: 'league-group-count', text: countText }),
+          canStarLeague ? createLeagueStarButton(leagueSlug, leagueName, isFavoriteLeague) : null,
+        ),
       ),
       list,
     );
@@ -537,7 +565,298 @@
     return el('article', { className: 'followed-team-card' }, top, fixtureBlock, actions);
   }
 
-  function createMatchDialogBody(match, summaryState, followedSet, activeTab = 'summary') {
+  // === Utilidades del campo táctico simulado ===
+  function parseHexRgb(hex) {
+    const clean = String(hex || '').replace('#', '');
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  }
+
+  function getContrastInk(hex) {
+    const rgb = parseHexRgb(hex);
+    if (!rgb) return '#ffffff';
+    const [r, g, b] = rgb.map((v) => {
+      const n = v / 255;
+      return n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
+    });
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return lum > 0.42 ? '#161916' : '#ffffff';
+  }
+
+  function colorDistance(hexA, hexB) {
+    const a = parseHexRgb(hexA);
+    const b = parseHexRgb(hexB);
+    if (!a || !b) return 999;
+    return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  }
+
+  function resolvePitchKits(homeLineup, awayLineup) {
+    let homeBg = homeLineup?.teamColor || '#1e3a8a';
+    let awayBg = awayLineup?.teamColor || '#b91c1c';
+
+    // Evitar camisetas demasiado parecidas al césped verde
+    if (colorDistance(homeBg, '#1f7040') < 85) homeBg = '#161916';
+    if (colorDistance(awayBg, '#1f7040') < 85) awayBg = '#f6f3ec';
+
+    // Si ambos clubes visten colores parecidos, darle camiseta blanca visitante al equipo de visita
+    if (colorDistance(homeBg, awayBg) < 120) {
+      awayBg = colorDistance(homeBg, '#f6f3ec') > 120 ? '#f6f3ec' : '#161916';
+    }
+
+    const homeInk = getContrastInk(homeBg);
+    const awayInk = getContrastInk(awayBg);
+
+    return {
+      home: { bg: homeBg, ink: homeInk, border: homeInk === '#161916' ? '#161916' : '#ffffff' },
+      away: { bg: awayBg, ink: awayInk, border: awayInk === '#161916' ? '#161916' : '#ffffff' },
+    };
+  }
+
+  function getTacticalCoords(player) {
+    const raw = String(player.rawPosition || '').toUpperCase();
+    const pos = String(player.position || '').toUpperCase();
+
+    // Profundidad (0 = portero ... 4.5 = delantero) y orden lateral (-2 = izquierda ... +2 = derecha)
+    const table = {
+      G: [0, 0],
+      GK: [0, 0],
+      LB: [1, -2.0],
+      LWB: [1.2, -2.0],
+      'CD-L': [1, -0.7],
+      LCB: [1, -0.7],
+      CD: [1, 0],
+      CB: [1, 0],
+      SW: [1, 0],
+      D: [1, 0],
+      'CD-R': [1, 0.7],
+      RCB: [1, 0.7],
+      RB: [1, 2.0],
+      RWB: [1.2, 2.0],
+      'DM-L': [2, -0.7],
+      DM: [2, 0],
+      CDM: [2, 0],
+      'DM-R': [2, 0.7],
+      LM: [2.5, -1.8],
+      'CM-L': [2.5, -0.7],
+      CM: [2.5, 0],
+      M: [2.5, 0],
+      'CM-R': [2.5, 0.7],
+      RM: [2.5, 1.8],
+      'AM-L': [3.4, -1.6],
+      LAM: [3.4, -1.6],
+      AM: [3.4, 0],
+      CAM: [3.4, 0],
+      'AM-R': [3.4, 1.6],
+      RAM: [3.4, 1.6],
+      LW: [4.2, -1.8],
+      LF: [4.2, -1.4],
+      'CF-L': [4.3, -0.7],
+      CF: [4.5, 0],
+      ST: [4.5, 0],
+      F: [4.5, 0],
+      FW: [4.5, 0],
+      SS: [4.0, 0],
+      'CF-R': [4.3, 0.7],
+      RF: [4.2, 1.4],
+      RW: [4.2, 1.8],
+    };
+
+    if (table[raw]) return { tier: table[raw][0], x: table[raw][1] };
+    if (pos === 'POR') return { tier: 0, x: 0 };
+    if (pos === 'DEF') return { tier: 1, x: 0 };
+    if (pos === 'MED') return { tier: 2.5, x: 0 };
+    if (pos === 'DEL') return { tier: 4.5, x: 0 };
+    return { tier: 2.5, x: 0 };
+  }
+
+  function buildFormationRows(teamLineup) {
+    const starters = Array.isArray(teamLineup?.starters) ? teamLineup.starters : [];
+    if (starters.length === 0) return [];
+
+    const annotated = starters.map((p) => ({ player: p, ...getTacticalCoords(p) }));
+    const gkIndex = annotated.findIndex((item) => item.tier === 0);
+    const gk = gkIndex >= 0 ? annotated[gkIndex] : annotated[0];
+    const outfield = annotated
+      .filter((item) => item !== gk)
+      .toSorted((a, b) => a.tier - b.tier || a.x - b.x || a.player.formationPlace - b.player.formationPlace);
+
+    const parsedCounts = String(teamLineup?.formation || '')
+      .split('-')
+      .map((n) => parseInt(n, 10))
+      .filter((n) => !Number.isNaN(n) && n > 0);
+
+    const sumOutfield = parsedCounts.reduce((acc, n) => acc + n, 0);
+
+    if (sumOutfield === outfield.length && parsedCounts.length > 0) {
+      const rows = [[gk.player]];
+      let cursor = 0;
+      for (const count of parsedCounts) {
+        const slice = outfield
+          .slice(cursor, cursor + count)
+          .toSorted((a, b) => a.x - b.x || a.player.formationPlace - b.player.formationPlace)
+          .map((item) => item.player);
+        rows.push(slice);
+        cursor += count;
+      }
+      return rows;
+    }
+
+    // Respaldo cuando ESPN no trae string de formación: agrupar por línea posicional
+    const defs = outfield.filter((i) => i.tier < 1.8).toSorted((a, b) => a.x - b.x).map((i) => i.player);
+    const mids = outfield.filter((i) => i.tier >= 1.8 && i.tier < 3.8).toSorted((a, b) => a.x - b.x).map((i) => i.player);
+    const fwds = outfield.filter((i) => i.tier >= 3.8).toSorted((a, b) => a.x - b.x).map((i) => i.player);
+    return [[gk.player], defs, mids, fwds].filter((r) => r.length > 0);
+  }
+
+  function createPitchMarkingsSvg() {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'pitch-markings');
+    svg.setAttribute('viewBox', '0 0 400 620');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const stroke = 'rgba(255, 255, 255, 0.42)';
+    const add = (tag, attrs) => {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+      svg.appendChild(node);
+    };
+
+    // Contorno exterior
+    add('rect', { x: 14, y: 14, width: 372, height: 592, fill: 'none', stroke, 'stroke-width': 2 });
+    // Línea central y círculo central
+    add('line', { x1: 14, y1: 310, x2: 386, y2: 310, stroke, 'stroke-width': 2 });
+    add('circle', { cx: 200, cy: 310, r: 48, fill: 'none', stroke, 'stroke-width': 2 });
+    add('circle', { cx: 200, cy: 310, r: 3.5, fill: stroke });
+    // Área superior (Local)
+    add('rect', { x: 96, y: 14, width: 208, height: 84, fill: 'none', stroke, 'stroke-width': 2 });
+    add('rect', { x: 148, y: 14, width: 104, height: 32, fill: 'none', stroke, 'stroke-width': 2 });
+    add('circle', { cx: 200, cy: 70, r: 2.5, fill: stroke });
+    add('path', { d: 'M 156 98 A 48 48 0 0 0 244 98', fill: 'none', stroke, 'stroke-width': 2 });
+    // Área inferior (Visitante)
+    add('rect', { x: 96, y: 522, width: 208, height: 84, fill: 'none', stroke, 'stroke-width': 2 });
+    add('rect', { x: 148, y: 574, width: 104, height: 32, fill: 'none', stroke, 'stroke-width': 2 });
+    add('circle', { cx: 200, cy: 550, r: 2.5, fill: stroke });
+    add('path', { d: 'M 156 522 A 48 48 0 0 1 244 522', fill: 'none', stroke, 'stroke-width': 2 });
+    // Arcos de esquina
+    add('path', { d: 'M 14 26 A 12 12 0 0 0 26 14', fill: 'none', stroke, 'stroke-width': 1.8 });
+    add('path', { d: 'M 374 14 A 12 12 0 0 0 386 26', fill: 'none', stroke, 'stroke-width': 1.8 });
+    add('path', { d: 'M 14 594 A 12 12 0 0 1 26 606', fill: 'none', stroke, 'stroke-width': 1.8 });
+    add('path', { d: 'M 374 606 A 12 12 0 0 1 386 594', fill: 'none', stroke, 'stroke-width': 1.8 });
+
+    return svg;
+  }
+
+  function createPitchPlayerToken(player, kit, isGk) {
+    const pips = [];
+    if (player.goalMins?.length) {
+      pips.push(
+        el('span', {
+          className: 'pitch-pip is-goal',
+          text: player.goalMins.length > 1 ? String(player.goalMins.length) : '●',
+          ariaLabel: `${player.goalMins.length} gol(es)`,
+        }),
+      );
+    }
+    if (player.redCard) {
+      pips.push(el('span', { className: 'pitch-pip is-red', ariaLabel: 'Tarjeta roja' }));
+    } else if (player.yellowCard) {
+      pips.push(el('span', { className: 'pitch-pip is-yellow', ariaLabel: 'Tarjeta amarilla' }));
+    }
+    if (player.subbedOut) {
+      pips.push(el('span', { className: 'pitch-pip is-sub', text: '↓', ariaLabel: 'Sustituido' }));
+    }
+
+    const shirt = el(
+      'span',
+      {
+        className: `pitch-shirt${isGk ? ' is-gk' : ''}`,
+        style: {
+          '--kit-bg': kit.bg,
+          '--kit-ink': kit.ink,
+          '--kit-border': isGk ? '#fbbf24' : kit.border,
+        },
+      },
+      player.jersey,
+      ...pips,
+    );
+
+    const compactLabel = player.shortName || player.name;
+
+    return el(
+      'div',
+      { className: 'pitch-player' },
+      shirt,
+      el('span', { className: 'pitch-name', text: compactLabel }),
+    );
+  }
+
+  function createSimulatedPitch(lineups) {
+    const homeLineup = lineups.find((l) => l.side === 'home') || lineups[0];
+    const awayLineup = lineups.find((l) => l.side === 'away') || lineups[1];
+    const kits = resolvePitchKits(homeLineup, awayLineup);
+
+    const buildTeamBar = (lineup, kit, isBottom) =>
+      el(
+        'div',
+        { className: `pitch-team-bar${isBottom ? ' is-bottom' : ''}` },
+        el(
+          'span',
+          { className: 'pitch-team-id' },
+          el('span', {
+            className: 'kit-dot',
+            style: { '--kit-bg': kit.bg, '--kit-border': kit.border },
+            'aria-hidden': 'true',
+          }),
+          createCrest({ logo: lineup.teamLogo, name: lineup.teamName }, 22),
+          el('span', { text: lineup.teamName }),
+        ),
+        lineup.formation ? el('span', { className: 'lineup-formation', text: lineup.formation }) : null,
+      );
+
+    const homeRows = buildFormationRows(homeLineup);
+    const awayRows = buildFormationRows(awayLineup).toReversed();
+
+    const homeHalf = el(
+      'div',
+      { className: 'pitch-half is-home', ariaLabel: `Alineación de ${homeLineup.teamName}` },
+      ...homeRows.map((row, rIdx) =>
+        el(
+          'div',
+          { className: 'pitch-row' },
+          ...row.map((p) => createPitchPlayerToken(p, kits.home, rIdx === 0)),
+        ),
+      ),
+    );
+
+    const awayHalf = el(
+      'div',
+      { className: 'pitch-half is-away', ariaLabel: `Alineación de ${awayLineup.teamName}` },
+      ...awayRows.map((row, rIdx) =>
+        el(
+          'div',
+          { className: 'pitch-row' },
+          ...row.map((p) => createPitchPlayerToken(p, kits.away, rIdx === awayRows.length - 1)),
+        ),
+      ),
+    );
+
+    const field = el('div', { className: 'pitch-field' }, createPitchMarkingsSvg(), homeHalf, awayHalf);
+
+    return el(
+      'div',
+      { className: 'pitch-wrapper' },
+      homeLineup ? buildTeamBar(homeLineup, kits.home, false) : null,
+      field,
+      awayLineup ? buildTeamBar(awayLineup, kits.away, true) : null,
+    );
+  }
+
+  function createMatchDialogBody(match, summaryState, followedSet, activeTab = 'summary', lineupMode = 'pitch') {
     const frag = document.createDocumentFragment();
     const homeFollowed = followedSet.has(String(match.home.id));
     const awayFollowed = followedSet.has(String(match.away.id));
@@ -675,7 +994,7 @@
 
     if (activeTab === 'summary') {
       if (summary.events?.length) {
-        const iconTextMap = { goal: '●', yellow: '■', red: '■' };
+        const iconTextMap = { goal: '●', yellow: '', red: '' };
         const iconClassMap = { goal: 'is-goal', yellow: 'is-yellow', red: 'is-red' };
 
         const timeline = el(
@@ -688,7 +1007,7 @@
               el('span', { className: 'timeline-minute', text: ev.minute || '—' }),
               el('span', {
                 className: `timeline-icon ${iconClassMap[ev.kind] || ''}`,
-                text: iconTextMap[ev.kind] || '·',
+                text: iconTextMap[ev.kind] ?? '·',
                 ariaLabel: ev.label,
               }),
               el(
@@ -797,10 +1116,10 @@
             );
           }
           if (p.yellowCard) {
-            badges.push(el('span', { className: 'player-badge-yellow', text: '■', ariaLabel: 'Tarjeta amarilla' }));
+            badges.push(el('span', { className: 'player-badge-yellow', ariaLabel: 'Tarjeta amarilla' }));
           }
           if (p.redCard) {
-            badges.push(el('span', { className: 'player-badge-red', text: '■', ariaLabel: 'Tarjeta roja' }));
+            badges.push(el('span', { className: 'player-badge-red', ariaLabel: 'Tarjeta roja' }));
           }
           if (p.subbedOut) {
             badges.push(
@@ -835,37 +1154,94 @@
           );
         };
 
-        const cards = lineups.map((teamLineup) =>
+        const toolbar = el(
+          'div',
+          { className: 'lineup-toolbar' },
+          el('p', {
+            className: 'pitch-legend',
+            text: '● Gol · ■ Tarjeta · ↓ Cambio · Borde dorado: Portero',
+          }),
           el(
-            'article',
-            { className: 'lineup-card' },
-            el(
-              'header',
-              { className: 'lineup-head' },
-              el(
-                'span',
-                { className: 'lineup-team-title' },
-                createCrest({ logo: teamLineup.teamLogo, name: teamLineup.teamName }, 22),
-                el('span', { text: teamLineup.teamName }),
-              ),
-              teamLineup.formation ? el('span', { className: 'lineup-formation', text: teamLineup.formation }) : null,
-            ),
-            teamLineup.starters.length
-              ? el('p', { className: 'lineup-subhead', text: `Titulares (${teamLineup.starters.length})` })
-              : null,
-            teamLineup.starters.length
-              ? el('ul', { className: 'lineup-list' }, ...teamLineup.starters.map(renderPlayerRow))
-              : null,
-            teamLineup.subs.length
-              ? el('p', { className: 'lineup-subhead', text: `Suplentes (${teamLineup.subs.length})` })
-              : null,
-            teamLineup.subs.length
-              ? el('ul', { className: 'lineup-list' }, ...teamLineup.subs.map(renderPlayerRow))
-              : null,
+            'div',
+            { className: 'lineup-view-toggle', role: 'group', ariaLabel: 'Modo de vista de alineaciones' },
+            el('button', {
+              type: 'button',
+              className: 'lineup-view-btn',
+              ariaPressed: lineupMode === 'pitch' ? 'true' : 'false',
+              text: 'Campo',
+              dataset: { action: 'set-lineup-mode', lineupMode: 'pitch' },
+            }),
+            el('button', {
+              type: 'button',
+              className: 'lineup-view-btn',
+              ariaPressed: lineupMode === 'list' ? 'true' : 'false',
+              text: 'Lista',
+              dataset: { action: 'set-lineup-mode', lineupMode: 'list' },
+            }),
           ),
         );
+        panelContent.appendChild(toolbar);
 
-        panelContent.appendChild(el('div', { className: 'lineups-grid' }, ...cards));
+        if (lineupMode === 'pitch' && lineups.length >= 2 && lineups.every((l) => l.starters.length > 0)) {
+          panelContent.appendChild(createSimulatedPitch(lineups));
+
+          // Banquillo / Suplentes debajo del campo
+          const hasSubs = lineups.some((l) => l.subs.length > 0);
+          if (hasSubs) {
+            const subCards = lineups.map((teamLineup) =>
+              el(
+                'article',
+                { className: 'lineup-card' },
+                el(
+                  'header',
+                  { className: 'lineup-head' },
+                  el(
+                    'span',
+                    { className: 'lineup-team-title' },
+                    createCrest({ logo: teamLineup.teamLogo, name: teamLineup.teamName }, 22),
+                    el('span', { text: `Suplentes · ${teamLineup.teamName}` }),
+                  ),
+                ),
+                teamLineup.subs.length
+                  ? el('ul', { className: 'lineup-list' }, ...teamLineup.subs.map(renderPlayerRow))
+                  : el('p', { className: 'sidebar-hint', style: { padding: '0.75rem' }, text: 'Sin suplentes registrados.' }),
+              ),
+            );
+            panelContent.appendChild(el('div', { className: 'lineups-grid' }, ...subCards));
+          }
+        } else {
+          const cards = lineups.map((teamLineup) =>
+            el(
+              'article',
+              { className: 'lineup-card' },
+              el(
+                'header',
+                { className: 'lineup-head' },
+                el(
+                  'span',
+                  { className: 'lineup-team-title' },
+                  createCrest({ logo: teamLineup.teamLogo, name: teamLineup.teamName }, 22),
+                  el('span', { text: teamLineup.teamName }),
+                ),
+                teamLineup.formation ? el('span', { className: 'lineup-formation', text: teamLineup.formation }) : null,
+              ),
+              teamLineup.starters.length
+                ? el('p', { className: 'lineup-subhead', text: `Titulares (${teamLineup.starters.length})` })
+                : null,
+              teamLineup.starters.length
+                ? el('ul', { className: 'lineup-list' }, ...teamLineup.starters.map(renderPlayerRow))
+                : null,
+              teamLineup.subs.length
+                ? el('p', { className: 'lineup-subhead', text: `Suplentes (${teamLineup.subs.length})` })
+                : null,
+              teamLineup.subs.length
+                ? el('ul', { className: 'lineup-list' }, ...teamLineup.subs.map(renderPlayerRow))
+                : null,
+            ),
+          );
+
+          panelContent.appendChild(el('div', { className: 'lineups-grid' }, ...cards));
+        }
       }
     } else if (activeTab === 'form') {
       const lastFive = Array.isArray(summary.lastFive) ? summary.lastFive : [];
@@ -1133,9 +1509,10 @@
     );
   }
 
-  function createStandingsView(standingsData, followedSet) {
+  function createStandingsView(standingsData, followedSet, isFavoriteLeague = false) {
     const frag = document.createDocumentFragment();
     const groups = standingsData?.groups || [];
+    const canStar = Boolean(standingsData?.leagueSlug && App.config.LEAGUE_MAP.has(standingsData.leagueSlug));
 
     groups.forEach((group, groupIdx) => {
       const capId = `standings-caption-${standingsData.leagueSlug.replaceAll('.', '-')}-${groupIdx}`;
@@ -1250,9 +1627,16 @@
             'header',
             { className: 'standings-card-head' },
             el('h2', { className: 'league-group-title', text: group.name }),
-            standingsData.seasonName
-              ? el('span', { className: 'league-group-count', text: standingsData.seasonName })
-              : null,
+            el(
+              'div',
+              { className: 'league-group-actions' },
+              standingsData.seasonName
+                ? el('span', { className: 'league-group-count', text: standingsData.seasonName })
+                : null,
+              groupIdx === 0 && canStar
+                ? createLeagueStarButton(standingsData.leagueSlug, standingsData.leagueName, isFavoriteLeague)
+                : null,
+            ),
           ),
           tableWrap,
           legend,
@@ -1263,7 +1647,7 @@
     return frag;
   }
 
-  function createSettingsDialogBody(prefs, notifInfo) {
+  function createSettingsDialogBody(prefs, notifInfo, favoriteLeagueSet = new Set()) {
     const frag = document.createDocumentFragment();
     const enabledSet = new Set(prefs.enabledLeagues);
 
@@ -1385,6 +1769,7 @@
           el(
             'div',
             { className: 'pref-move-btns' },
+            createLeagueStarButton(slug, meta.name, favoriteLeagueSet.has(slug)),
             el('button', {
               type: 'button',
               className: 'pref-move-btn',
@@ -1495,6 +1880,30 @@
     return frag;
   }
 
+  function createSidebarLeagueItem(league) {
+    const openBtn = el(
+      'button',
+      {
+        type: 'button',
+        className: 'sidebar-team-btn',
+        dataset: { action: 'jump-favorite-league', leagueSlug: league.slug },
+      },
+      el(
+        'span',
+        { className: 'sidebar-team-info' },
+        el('span', { className: 'sidebar-team-name', text: league.name }),
+        el('span', { className: 'sidebar-team-league', text: league.region }),
+      ),
+    );
+
+    return el(
+      'div',
+      { className: 'sidebar-team-item' },
+      openBtn,
+      createLeagueStarButton(league.slug, league.name, true),
+    );
+  }
+
   App.dom = {
     el,
     createStarSvg,
@@ -1503,6 +1912,7 @@
     createLeagueGroup,
     createTeamCard,
     createSidebarTeamItem,
+    createSidebarLeagueItem,
     createFollowedTeamCard,
     createMatchDialogBody,
     createTeamDialogBody,
